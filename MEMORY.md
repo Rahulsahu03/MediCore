@@ -1,0 +1,1 @@
+- [Project Overview](memory/project-overview.md) — MediCore hospital management platform, 15 assessments, empty workspace being built from scratch.

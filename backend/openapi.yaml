@@ -1,0 +1,1197 @@
+openapi: 3.0.3
+info:
+  title: MediCore Hospital Management API
+  description: |
+    Comprehensive REST API for the MediCore Hospital Management Platform.
+
+    Features:
+    - JWT-based authentication with access and refresh tokens
+    - Role-Based Access Control (RBAC) with 7 roles
+    - Consent-aware clinical data access
+    - Appointment scheduling with concurrency safety
+    - Idempotent operations for appointments and billing
+    - Audit logging for all mutating operations
+    - AI-powered clinical insights (mock provider)
+  version: 1.0.0
+  contact:
+    name: MediCore Support
+    email: support@medicore.local
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local development server
+  - url: https://api.medicore.local/api/v1
+    description: Production server
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: auth
+    description: Authentication and authorization
+  - name: patients
+    description: Patient management
+  - name: providers
+    description: Healthcare provider management
+  - name: departments
+    description: Hospital department management
+  - name: appointments
+    description: Appointment scheduling
+  - name: encounters
+    description: Clinical encounters
+  - name: diagnoses
+    description: Clinical diagnoses
+  - name: prescriptions
+    description: Prescription management
+  - name: lab-orders
+    description: Laboratory orders
+  - name: lab-results
+    description: Laboratory results
+  - name: billing
+    description: Billing and invoices
+  - name: consents
+    description: Patient consent management
+  - name: audit
+    description: Audit logs
+  - name: ai
+    description: AI clinical insights
+  - name: health
+    description: Health checks
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Authenticate user and return tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Refresh access token using refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Token refreshed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Logout and revoke refresh token
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Logout successful
+        '401':
+          description: Unauthorized
+
+  /patients:
+    get:
+      tags: [patients]
+      summary: List patients with pagination and filtering
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/PageParam'
+        - $ref: '#/components/schemas/LimitParam'
+        - in: query
+          name: search
+          schema:
+            type: string
+          description: Search by name, email, or MRN
+        - in: query
+          name: gender
+          schema:
+            type: string
+          description: Filter by gender
+      responses:
+        '200':
+          description: Paginated patient list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientListResponse'
+
+    post:
+      tags: [patients]
+      summary: Create a new patient
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientCreateRequest'
+      responses:
+        '201':
+          description: Patient created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientResponse'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /patients/{id}:
+    get:
+      tags: [patients]
+      summary: Get patient by ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+          description: Patient ID
+      responses:
+        '200':
+          description: Patient details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientResponse'
+        '404':
+          description: Patient not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /appointments:
+    get:
+      tags: [appointments]
+      summary: List appointments
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/PageParam'
+        - $ref: '#/components/schemas/LimitParam'
+        - in: query
+          name: provider_id
+          schema:
+            type: string
+        - in: query
+          name: patient_id
+          schema:
+            type: string
+        - in: query
+          name: status
+          schema:
+            type: string
+        - in: query
+          name: date_from
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: date_to
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Paginated appointment list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentListResponse'
+
+    post:
+      tags: [appointments]
+      summary: Create an appointment
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppointmentCreateRequest'
+      responses:
+        '201':
+          description: Appointment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentResponse'
+        '409':
+          description: Appointment conflict (overlap)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /appointments/{id}:
+    get:
+      tags: [appointments]
+      summary: Get appointment by ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Appointment details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [appointments]
+      summary: Update appointment status
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppointmentUpdateRequest'
+      responses:
+        '200':
+          description: Appointment updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentResponse'
+
+    delete:
+      tags: [appointments]
+      summary: Cancel an appointment
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Appointment cancelled
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /providers:
+    get:
+      tags: [providers]
+      summary: List providers
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/PageParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: Paginated provider list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderListResponse'
+
+    post:
+      tags: [providers]
+      summary: Create a provider
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProviderCreateRequest'
+      responses:
+        '201':
+          description: Provider created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderResponse'
+
+  /departments:
+    get:
+      tags: [departments]
+      summary: List departments
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/PageParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: Paginated department list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentListResponse'
+
+    post:
+      tags: [departments]
+      summary: Create a department
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentCreateRequest'
+      responses:
+        '201':
+          description: Department created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentResponse'
+
+  /consents:
+    get:
+      tags: [consents]
+      summary: List patient consents
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: patient_id
+          schema:
+            type: string
+          description: Filter by patient ID
+        - in: query
+          name: consent_type
+          schema:
+            type: string
+          description: Filter by consent type
+      responses:
+        '200':
+          description: List of consents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentListResponse'
+
+    post:
+      tags: [consents]
+      summary: Create or update a consent
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentCreateRequest'
+      responses:
+        '201':
+          description: Consent created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentResponse'
+
+  /ai/insights:
+    post:
+      tags: [ai]
+      summary: Generate AI clinical insights
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIInsightsRequest'
+      responses:
+        '200':
+          description: AI insights generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIInsightsResponse'
+        '503':
+          description: AI service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /health:
+    get:
+      tags: [health]
+      summary: Health check
+      responses:
+        '200':
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  timestamp:
+                    type: string
+                    format: date-time
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token obtained from /auth/login
+
+  responses:
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Invalid input
+            request_id:
+              type: string
+              example: req-abc123
+      required:
+        - error
+
+    RegisterRequest:
+      type: object
+      required:
+        - email
+        - password
+        - role
+        - first_name
+        - last_name
+      properties:
+        email:
+          type: string
+          format: email
+          example: dr.sarah@medicore.local
+        password:
+          type: string
+          format: password
+          minLength: 8
+          example: SecurePass123!
+        role:
+          type: string
+          enum: [super_admin, hospital_administrator, doctor, nurse, receptionist, billing_clerk, pharmacist]
+          example: doctor
+        first_name:
+          type: string
+          example: Sarah
+        last_name:
+          type: string
+          example: Chen
+        phone:
+          type: string
+          example: +1-555-0100
+        department_id:
+          type: string
+          example: dept-001
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+
+    RefreshRequest:
+      type: object
+      required:
+        - refresh_token
+      properties:
+        refresh_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+    AuthResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            access_token:
+              type: string
+            refresh_token:
+              type: string
+            user:
+              $ref: '#/components/schemas/User'
+        request_id:
+          type: string
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+        first_name:
+          type: string
+        last_name:
+          type: string
+        phone:
+          type: string
+        department_id:
+          type: string
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    PageParam:
+      in: query
+      name: page
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+      description: Page number
+
+    LimitParam:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: Items per page
+
+    PatientListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Patient'
+        meta:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            total_pages:
+              type: integer
+        request_id:
+          type: string
+
+    Patient:
+      type: object
+      properties:
+        id:
+          type: string
+        mrn:
+          type: string
+          example: MRN-001234
+        first_name:
+          type: string
+        last_name:
+          type: string
+        date_of_birth:
+          type: string
+          format: date
+        gender:
+          type: string
+          enum: [male, female, other, unknown]
+        phone:
+          type: string
+        email:
+          type: string
+        address:
+          type: string
+        emergency_contact:
+          type: string
+        insurance_provider:
+          type: string
+        insurance_number:
+          type: string
+        blood_type:
+          type: string
+          enum: [A+, A-, B+, B-, AB+, AB-, O+, O-, unknown]
+        allergies:
+          type: array
+          items:
+            type: string
+        chronic_conditions:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PatientCreateRequest:
+      type: object
+      required:
+        - first_name
+        - last_name
+        - date_of_birth
+        - gender
+      properties:
+        first_name:
+          type: string
+        last_name:
+          type: string
+        date_of_birth:
+          type: string
+          format: date
+        gender:
+          type: string
+          enum: [male, female, other, unknown]
+        phone:
+          type: string
+        email:
+          type: string
+          format: email
+        address:
+          type: string
+        emergency_contact:
+          type: string
+        insurance_provider:
+          type: string
+        insurance_number:
+          type: string
+        blood_type:
+          type: string
+        allergies:
+          type: array
+          items:
+            type: string
+        chronic_conditions:
+          type: array
+          items:
+            type: string
+
+    PatientResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Patient'
+        request_id:
+          type: string
+
+    AppointmentListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+        meta:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            total_pages:
+              type: integer
+        request_id:
+          type: string
+
+    Appointment:
+      type: object
+      properties:
+        id:
+          type: string
+        patient_id:
+          type: string
+        provider_id:
+          type: string
+        appointment_type:
+          type: string
+          enum: [consultation, follow_up, emergency, procedure, telehealth]
+        scheduled_at:
+          type: string
+          format: date-time
+        duration_minutes:
+          type: integer
+          default: 30
+        status:
+          type: string
+          enum: [scheduled, checked_in, in_progress, completed, cancelled, no_show]
+        reason:
+          type: string
+        idempotency_key:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AppointmentCreateRequest:
+      type: object
+      required:
+        - patient_id
+        - provider_id
+        - appointment_type
+        - scheduled_at
+        - duration_minutes
+      properties:
+        patient_id:
+          type: string
+        provider_id:
+          type: string
+        appointment_type:
+          type: string
+          enum: [consultation, follow_up, emergency, procedure, telehealth]
+        scheduled_at:
+          type: string
+          format: date-time
+        duration_minutes:
+          type: integer
+          minimum: 15
+          maximum: 480
+          default: 30
+        reason:
+          type: string
+        idempotency_key:
+          type: string
+          description: Idempotency key for safe retries
+
+    AppointmentUpdateRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [scheduled, checked_in, in_progress, completed, cancelled, no_show]
+
+    AppointmentResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Appointment'
+        request_id:
+          type: string
+
+    ProviderListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Provider'
+        meta:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            total_pages:
+              type: integer
+        request_id:
+          type: string
+
+    Provider:
+      type: object
+      properties:
+        id:
+          type: string
+        user_id:
+          type: string
+        employee_id:
+          type: string
+        department_id:
+          type: string
+        specialization:
+          type: string
+        license_number:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    ProviderCreateRequest:
+      type: object
+      required:
+        - department_id
+        - specialization
+        - license_number
+      properties:
+        department_id:
+          type: string
+        specialization:
+          type: string
+        license_number:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+          format: email
+
+    ProviderResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Provider'
+        request_id:
+          type: string
+
+    DepartmentListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Department'
+        meta:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            total_pages:
+              type: integer
+        request_id:
+          type: string
+
+    Department:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        head_of_department_id:
+          type: string
+        location:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    DepartmentCreateRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        location:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+          format: email
+
+    DepartmentResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Department'
+        request_id:
+          type: string
+
+    ConsentListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Consent'
+        request_id:
+          type: string
+
+    Consent:
+      type: object
+      properties:
+        id:
+          type: string
+        patient_id:
+          type: string
+        consent_type:
+          type: string
+          enum: [clinical_access, data_sharing, marketing, research, telehealth_consent]
+        granted:
+          type: boolean
+        granted_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+        source:
+          type: string
+        notes:
+          type: string
+
+    ConsentCreateRequest:
+      type: object
+      required:
+        - patient_id
+        - consent_type
+        - granted
+      properties:
+        patient_id:
+          type: string
+        consent_type:
+          type: string
+          enum: [clinical_access, data_sharing, marketing, research, telehealth_consent]
+        granted:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+
+    ConsentResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Consent'
+        request_id:
+          type: string
+
+    AIInsightsRequest:
+      type: object
+      required:
+        - patient_id
+        - context
+      properties:
+        patient_id:
+          type: string
+        context:
+          type: string
+          example: Patient presents with chest pain and shortness of breath
+        include_history:
+          type: boolean
+          default: true
+        model:
+          type: string
+          default: gpt-3.5-turbo
+
+    AIInsightsResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            insights:
+              type: string
+            recommendations:
+              type: array
+              items:
+                type: string
+            confidence_score:
+              type: number
+              minimum: 0
+              maximum: 1
+            provider:
+              type: string
+        request_id:
+          type: string
+
+    BillingListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invoice'
+        meta:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            total_pages:
+              type: integer
+        request_id:
+          type: string
+
+    Invoice:
+      type: object
+      properties:
+        id:
+          type: string
+        invoice_number:
+          type: string
+        patient_id:
+          type: string
+        appointment_id:
+          type: string
+        subtotal:
+          type: number
+        tax:
+          type: number
+        total:
+          type: number
+        status:
+          type: string
+          enum: [draft, sent, paid, overdue, cancelled]
+        due_date:
+          type: string
+          format: date
+        paid_at:
+          type: string
+          format: date-time
+        idempotency_key:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time

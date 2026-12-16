@@ -1,0 +1,53 @@
+# Deployment & Infrastructure Guide
+
+## 1. Containerization
+
+MediCore is fully dockerized using a multi-service architecture.
+
+### 1.1 Docker Services
+- `medicore-backend`: Node.js Express API.
+- `medicore-frontend`: Next.js static build served by Nginx.
+- `medicore-analytics`: Python FastAPI service.
+- `medicore-postgres`: Primary database.
+- `medicore-redis`: Caching and idempotency.
+
+## 2. Local Deployment
+
+```bash
+docker-compose up --build
+```
+This command builds all images and starts the containers. The frontend will be available at `http://localhost:3000` and the API at `http://localhost:5000/api/v1`.
+
+## 3. Production Deployment Strategy
+
+### 3.1 Orchestration
+Recommended: **Kubernetes (K8s)** or **AWS ECS**.
+- Use Helm charts for managing deployments.
+- Horizontal Pod Autoscaling (HPA) for backend services.
+
+### 3.2 Database
+- Use a managed service like AWS RDS (PostgreSQL) or GCP Cloud SQL.
+- Enable automated backups and Multi-AZ for high availability.
+
+### 3.3 Security
+- Terminate SSL/TLS at the Load Balancer (AWS ALB / Nginx Ingress).
+- Store secrets in AWS Secrets Manager or HashiCorp Vault.
+- Network Policies to restrict inter-service communication (e.g., only backend can talk to Postgres).
+
+## 4. CI/CD (GitHub Actions)
+
+The included `.github/workflows/ci.yml` performs:
+1. **Linting:** Checks JS/TS/Python code style.
+2. **Testing:** Runs Jest and Pytest.
+3. **Building:** Verifies Next.js build.
+4. **Pushing:** (On main) Builds and pushes Docker images to Docker Hub.
+
+## 5. Maintenance
+
+- **Logs:** Logs should be forwarded to a centralized system (ELK Stack / CloudWatch).
+- **Updates:** Run `npm audit` and `pip list --outdated` regularly.
+- **Backups:** Daily DB snapshots + Point-in-time recovery.
+
+---
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
