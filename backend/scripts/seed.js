@@ -24,56 +24,58 @@ async function seedAdmin() {
        RETURNING id`,
       [process.env.SEED_TENANT_NAME || 'MediCore Demo Hospital']
     );
-    const demoPassword = process.env.DEMO_PASSWORD || 'DemoPass123!';
-    if (process.env.NODE_ENV === 'production' && !process.env.DEMO_PASSWORD) {
-      throw new Error('Set DEMO_PASSWORD before seeding demo accounts in production.');
-    }
-    if (demoPassword.length < 12) {
-      throw new Error('DEMO_PASSWORD must contain at least 12 characters.');
-    }
+    if (process.env.ENABLE_DEMO_ACCOUNTS === 'true') {
+      const demoPassword = process.env.DEMO_PASSWORD || 'DemoPass123!';
+      if (process.env.NODE_ENV === 'production' && !process.env.DEMO_PASSWORD) {
+        throw new Error('Set DEMO_PASSWORD before seeding demo accounts in production.');
+      }
+      if (demoPassword.length < 12) {
+        throw new Error('DEMO_PASSWORD must contain at least 12 characters.');
+      }
 
-    const demoUsers = [
-      ['patient@demo.local', 'patient', 'Demo', 'Patient'],
-      ['receptionist@demo.local', 'receptionist', 'Demo', 'Receptionist'],
-      ['doctor@demo.local', 'doctor', 'Demo', 'Doctor'],
-      ['nurse@demo.local', 'nurse', 'Demo', 'Nurse'],
-      ['lab@demo.local', 'laboratory_technician', 'Demo', 'Technician'],
-      ['billing@demo.local', 'billing_officer', 'Demo', 'Billing'],
-      ['admin@demo.local', 'hospital_administrator', 'Demo', 'Administrator'],
-    ];
+      const demoUsers = [
+        ['patient@demo.local', 'patient', 'Demo', 'Patient'],
+        ['receptionist@demo.local', 'receptionist', 'Demo', 'Receptionist'],
+        ['doctor@demo.local', 'doctor', 'Demo', 'Doctor'],
+        ['nurse@demo.local', 'nurse', 'Demo', 'Nurse'],
+        ['lab@demo.local', 'laboratory_technician', 'Demo', 'Technician'],
+        ['billing@demo.local', 'billing_officer', 'Demo', 'Billing'],
+        ['admin@demo.local', 'hospital_administrator', 'Demo', 'Administrator'],
+      ];
 
-    const demoHash = await bcrypt.hash(demoPassword, 12);
-    for (const [email, role, firstName, lastName] of demoUsers) {
+      const demoHash = await bcrypt.hash(demoPassword, 12);
+      for (const [email, role, firstName, lastName] of demoUsers) {
+        await client.query(
+          `INSERT INTO users (tenant_id, email, password_hash, role, first_name, last_name)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (email) DO UPDATE SET
+             tenant_id = EXCLUDED.tenant_id,
+             password_hash = EXCLUDED.password_hash,
+             role = EXCLUDED.role,
+             first_name = EXCLUDED.first_name,
+             last_name = EXCLUDED.last_name,
+             is_active = true`,
+          [tenant.rows[0].id, email, demoHash, role, firstName, lastName]
+        );
+      }
+
+      const patientUser = await client.query(
+        'SELECT id FROM users WHERE tenant_id = $1 AND email = $2',
+        [tenant.rows[0].id, 'patient@demo.local']
+      );
       await client.query(
-        `INSERT INTO users (tenant_id, email, password_hash, role, first_name, last_name)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO patients (tenant_id, user_id, first_name, last_name, email, date_of_birth, gender, created_by)
+         VALUES ($1, $2, 'Demo', 'Patient', 'patient@demo.local', '1990-01-01', 'not_specified', $2)
          ON CONFLICT (email) DO UPDATE SET
            tenant_id = EXCLUDED.tenant_id,
-           password_hash = EXCLUDED.password_hash,
-           role = EXCLUDED.role,
            first_name = EXCLUDED.first_name,
+           user_id = EXCLUDED.user_id,
            last_name = EXCLUDED.last_name,
-           is_active = true`,
-        [tenant.rows[0].id, email, demoHash, role, firstName, lastName]
+           date_of_birth = EXCLUDED.date_of_birth,
+           gender = EXCLUDED.gender`,
+        [tenant.rows[0].id, patientUser.rows[0].id]
       );
     }
-
-    const patientUser = await client.query(
-      'SELECT id FROM users WHERE tenant_id = $1 AND email = $2',
-      [tenant.rows[0].id, 'patient@demo.local']
-    );
-    await client.query(
-      `INSERT INTO patients (tenant_id, user_id, first_name, last_name, email, date_of_birth, gender, created_by)
-       VALUES ($1, $2, 'Demo', 'Patient', 'patient@demo.local', '1990-01-01', 'not_specified', $2)
-       ON CONFLICT (email) DO UPDATE SET
-         tenant_id = EXCLUDED.tenant_id,
-         user_id = EXCLUDED.user_id,
-         first_name = EXCLUDED.first_name,
-         last_name = EXCLUDED.last_name,
-         date_of_birth = EXCLUDED.date_of_birth,
-         gender = EXCLUDED.gender`,
-      [tenant.rows[0].id, patientUser.rows[0].id]
-    );
 
     const passwordHash = await bcrypt.hash(SEED_ADMIN_PASSWORD, 12);
     const result = await client.query(

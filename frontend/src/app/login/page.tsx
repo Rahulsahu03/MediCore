@@ -91,22 +91,24 @@ export default function LoginPage() {
               New patient? <Link href="/register" className="text-primary-700 hover:underline">Create an account</Link>
             </p>
             <Link href="/" className="block text-center text-sm text-primary-700 hover:underline">Back to dashboard</Link>
-            <div className="border-t border-gray-200 pt-4">
-              <p className="mb-3 text-sm font-medium text-gray-700">Demo roles</p>
-              <div className="grid grid-cols-2 gap-2">
-                {demoAccounts.map((account) => (
-                  <button
-                    key={account.role}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => loginDemo(account.email)}
-                    className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:border-primary-300 hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {account.label}
-                  </button>
-                ))}
+            {process.env.NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS !== 'false' && (
+              <div className="border-t border-gray-200 pt-4">
+                <p className="mb-3 text-sm font-medium text-gray-700">Demo roles</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {demoAccounts.map((account) => (
+                    <button
+                      key={account.role}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => loginDemo(account.email)}
+                      className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:border-primary-300 hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {account.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </form>
         </CardContent>
       </Card>

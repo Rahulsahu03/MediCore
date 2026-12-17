@@ -9,7 +9,7 @@ MediCore provides a robust suite of tools for managing patients, appointments, p
 ### Key Features
 
 - **RBAC (Role-Based Access Control):** Seven implemented roles: patient, receptionist, doctor, nurse, laboratory technician, billing officer, and hospital administrator.
-- **Demo Role Accounts:** Run `cd backend && npm run seed` to create database-backed demo accounts for every role. The login page provides one-click demo-role sign-in with the local demo password.
+- **Demo Role Accounts:** Set `ENABLE_DEMO_ACCOUNTS=true` and run `cd backend && npm run seed` to create local database-backed demo accounts for every role. These fixed demo credentials are for local development only and are disabled in the Render production Blueprint.
 - **Patient Management:** Comprehensive patient records, history, and consent tracking.
 - **Appointment Scheduling:** Conflict-prevention logic, idempotency, and automated status tracking.
 - **AI Workflow Assistant:** Optional mock-by-default assistant; it does not diagnose, recommend treatment, or modify records. Patient context requires server-side access and consent checks.
@@ -114,7 +114,7 @@ Detailed documentation is available in the `docs/` directory:
 - Assistant conversations and feedback are persisted in PostgreSQL, scoped to the owning user and tenant, and expire after 30 minutes of inactivity. Patient-scoped conversation history is removed when its patient record is deleted. A backend cleanup worker purges expired history every minute; owner-scoped reads also remove expired rows. The default mock provider is deterministic; configuring an external compatible provider requires patient consent for patient context.
 - Dashboard operational cards use live, role- and tenant-scoped database aggregates for patients, appointments, providers, and billing. The separate FastAPI analytics summary still displays clearly labeled synthetic samples, not live hospital metrics; deployment and end-to-end integration need environment-specific verification.
 - Docker Compose configuration externalizes database passwords and database/runtime services are configured with health checks. Docker Desktop was installed locally, but Docker engine startup still requires the Windows WSL/VirtualMachinePlatform prerequisites and a Windows restart; container image/stack execution remains pending that host setup.
-- Render Blueprint: `render.yaml` defines PostgreSQL, backend, frontend, and analytics services. It enables migrations/seed startup, demo role accounts, same-origin API/analytics rewrites, and health checks. Set/customize generated secrets and the final frontend URL in Render before deployment.
+- Render Blueprint: `render.yaml` defines PostgreSQL, backend, frontend, and analytics services with same-origin API/analytics rewrites and health checks. Production demo accounts are disabled; the initial Blueprint setup prompts for the administrator email and generates an administrator password and JWT secrets. Set the frontend's actual Render URL in the backend `CORS_ORIGINS` environment variable if its generated service name differs.
 
 ---
 Co-Authored-By: Claude Code <noreply@anthropic.com>

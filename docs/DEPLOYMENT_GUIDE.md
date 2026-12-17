@@ -51,6 +51,12 @@ The included `.github/workflows/ci.yml` performs:
 - **Updates:** Run `npm audit` and `pip list --outdated` regularly.
 - **Backups:** Daily DB snapshots + Point-in-time recovery.
 
+## 6. Render Blueprint
+
+The root `render.yaml` defines PostgreSQL, the API, frontend, and analytics services. Create a new Blueprint from the repository in Render and provide the requested `SEED_ADMIN_EMAIL`; Render generates the administrator password and JWT secrets. Keep `ENABLE_DEMO_ACCOUNTS` and `NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS` disabled for production. Local demo-role accounts use a known development password and must not be enabled on a public deployment.
+
+The frontend routes API and analytics calls through same-origin paths, then connects to the API and analytics services over Render's private network. If the generated frontend service URL differs from the value in the API's `CORS_ORIGINS`, update that environment variable before testing browser access. The free PostgreSQL plan has limited retention and availability; use a paid database with backups for persistent production data.
+
 ---
 Co-Authored-By: Claude Code <noreply@anthropic.com>
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

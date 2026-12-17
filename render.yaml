@@ -25,13 +25,13 @@ services:
       - key: JWT_REFRESH_SECRET
         generateValue: true
       - key: SEED_ADMIN_EMAIL
-        value: admin@demo.local
+        sync: false
       - key: SEED_ADMIN_PASSWORD
         generateValue: true
-      - key: DEMO_PASSWORD
-        value: DemoPass123!
+      - key: ENABLE_DEMO_ACCOUNTS
+        value: 'false'
       - key: SEED_ADMIN_FIRST_NAME
-        value: Demo
+        value: Hospital
       - key: SEED_ADMIN_LAST_NAME
         value: Administrator
       - key: SEED_TENANT_NAME
@@ -70,13 +70,15 @@ services:
         value: /api/v1
       - key: NEXT_PUBLIC_ANALYTICS_URL
         value: /analytics
-      - key: BACKEND_INTERNAL_URL
+      - key: NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS
+        value: 'false'
+      - key: BACKEND_INTERNAL_HOSTPORT
         fromService:
           type: web
           name: medicore-api
-          property: url
-      - key: ANALYTICS_INTERNAL_URL
+          property: hostport
+      - key: ANALYTICS_INTERNAL_HOSTPORT
         fromService:
           type: web
           name: medicore-analytics
-          property: url
+          property: hostport
