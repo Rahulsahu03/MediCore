@@ -10,7 +10,7 @@ RUN npm ci --omit=dev
 # Copy application code
 COPY backend/src ./src
 COPY backend/scripts ./scripts
-COPY migrations ./migrations
+COPY migrations /migrations
 RUN chown -R node:node /app
 
 USER node
