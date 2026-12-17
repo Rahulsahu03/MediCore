@@ -57,6 +57,12 @@ The root `render.yaml` defines PostgreSQL, the API, frontend, and analytics serv
 
 The frontend routes API and analytics calls through same-origin paths, then connects to the API and analytics services over Render's private network. If the generated frontend service URL differs from the value in the API's `CORS_ORIGINS`, update that environment variable before testing browser access. The free PostgreSQL plan has limited retention and availability; use a paid database with backups for persistent production data.
 
+## 7. Vercel Services
+
+The root `vercel.json` configures three Vercel services: Next.js frontend, Express API, and FastAPI analytics. The frontend is public at `/`; the API is routed at `/api/*`, and analytics at `/analytics/*`. Browser requests use those same-origin public routes, so no private service bindings are needed. The frontend's `next.config.js` retains local rewrites for non-Vercel development and disables them on Vercel, where the root service rewrites own routing.
+
+Vercel does not provision this application's PostgreSQL database or run its migrations/seeds. Configure `DATABASE_URL`, `JWT_ACCESS_SECRET`, and `JWT_REFRESH_SECRET` in the Vercel project, then run `npm run migrate` and `npm run seed` from `backend` against that database as a controlled setup step. Use a managed PostgreSQL provider and its pooled connection URL where available. Keep demo accounts disabled in production; provide a unique `SEED_ADMIN_EMAIL` and strong `SEED_ADMIN_PASSWORD` for initial administrator setup.
+
 ---
 Co-Authored-By: Claude Code <noreply@anthropic.com>
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

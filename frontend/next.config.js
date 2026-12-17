@@ -2,6 +2,8 @@ module.exports = {
   reactStrictMode: true,
   agentRules: false,
   async rewrites() {
+    if (process.env.VERCEL) return []
+
     const serviceUrl = (hostport, fallback) => {
       const address = hostport || fallback
       return `${/^https?:\/\//i.test(address) ? '' : 'http://'}${address}`.replace(/\/$/, '')
