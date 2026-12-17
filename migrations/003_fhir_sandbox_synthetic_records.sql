@@ -1,0 +1,14 @@
+ALTER TABLE patients
+  ADD COLUMN IF NOT EXISTS fhir_synthetic BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE appointments
+  ADD COLUMN IF NOT EXISTS fhir_synthetic BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE encounters
+  ADD COLUMN IF NOT EXISTS fhir_synthetic BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE lab_orders
+  ADD COLUMN IF NOT EXISTS fhir_synthetic BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE lab_results
+  ADD COLUMN IF NOT EXISTS fhir_synthetic BOOLEAN NOT NULL DEFAULT false;

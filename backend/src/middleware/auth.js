@@ -1,12 +1,15 @@
 const jwt = require('jsonwebtoken');
-const { Pool } = require('pg');
+const { pool } = require('../lib/db');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL
-});
-
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const JWT_SECRET = process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET || 'dev-secret-change-me';
 const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret-change-me';
+
+if (process.env.NODE_ENV === 'production' &&
+    (JWT_SECRET.length < 32 || JWT_REFRESH_SECRET.length < 32 ||
+      /change|replace|example|dev-secret/i.test(JWT_SECRET) ||
+      /change|replace|example|dev-secret/i.test(JWT_REFRESH_SECRET))) {
+  throw new Error('Set unique JWT_ACCESS_SECRET and JWT_REFRESH_SECRET values of at least 32 characters in production.');
+}
 
 async function authMiddleware(req, res, next) {
   const authHeader = req.headers['authorization'];

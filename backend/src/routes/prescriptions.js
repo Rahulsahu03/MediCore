@@ -9,6 +9,7 @@ const { asyncHandler } = require('../middleware/async-handler');
 router.get(
   '/',
   authMiddleware,
+  authorizeRoles('patient', 'doctor', 'nurse', 'hospital_administrator'),
   [
     query('page').optional().isInt({ min: 1 }).toInt(),
     query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
@@ -23,6 +24,7 @@ router.get(
 router.get(
   '/:id',
   authMiddleware,
+  authorizeRoles('patient', 'doctor', 'nurse', 'hospital_administrator'),
   [param('id').isUUID()],
   validateRequest,
   asyncHandler(prescriptionController.getById)
@@ -52,7 +54,11 @@ router.post(
 router.put(
   '/:id',
   authMiddleware,
-  [param('id').isUUID()],
+  authorizeRoles('doctor', 'hospital_administrator'),
+  [
+    param('id').isUUID(),
+    body('status').isIn(['completed', 'cancelled', 'discontinued'])
+  ],
   validateRequest,
   asyncHandler(prescriptionController.update)
 );

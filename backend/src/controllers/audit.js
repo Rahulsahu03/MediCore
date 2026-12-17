@@ -6,15 +6,15 @@ const auditController = {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 20;
     const offset = (page - 1) * limit;
-    const params = [];
-    let paramIndex = 1;
-    let filters = [];
+    const params = [req.user.tenant_id];
+    let paramIndex = 2;
+    const filters = ['tenant_id = $1'];
     if (req.query.user_id) { filters.push(`user_id = $${paramIndex++}`); params.push(req.query.user_id); }
     if (req.query.action) { filters.push(`action = $${paramIndex++}`); params.push(req.query.action); }
     if (req.query.resource_type) { filters.push(`resource_type = $${paramIndex++}`); params.push(req.query.resource_type); }
     if (req.query.date_from) { filters.push(`created_at >= $${paramIndex++}`); params.push(req.query.date_from); }
     if (req.query.date_to) { filters.push(`created_at <= $${paramIndex++}`); params.push(req.query.date_to); }
-    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    const where = `WHERE ${filters.join(' AND ')}`;
     const countResult = await pool.query(`SELECT COUNT(*) FROM audit_events ${where}`, params);
     const total = parseInt(countResult.rows[0].count);
     const result = await pool.query(
@@ -32,7 +32,10 @@ const auditController = {
   }),
 
   getById: asyncHandler(async (req, res) => {
-    const result = await pool.query('SELECT * FROM audit_events WHERE id = $1', [req.params.id]);
+    const result = await pool.query(
+      'SELECT * FROM audit_events WHERE id = $1 AND tenant_id = $2',
+      [req.params.id, req.user.tenant_id]
+    );
     if (result.rows.length === 0) {
       const err = new Error('Audit event not found');
       err.statusCode = 404;

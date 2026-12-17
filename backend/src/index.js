@@ -1,8 +1,7 @@
-require('dotenv').config();
+require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const { v4: uuidv4 } = require('uuid');
 
 const logger = require('./lib/logger');
 const { requestIdMiddleware } = require('./middleware/request-id');
@@ -23,10 +22,13 @@ const billingRoutes = require('./routes/billing');
 const consentRoutes = require('./routes/consents');
 const auditRoutes = require('./routes/audit');
 const aiRoutes = require('./routes/ai');
+const aiService = require('./services/ai-service');
 const healthRoutes = require('./routes/health');
+const fhirRoutes = require('./routes/fhir');
+const dashboardRoutes = require('./routes/dashboard');
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 5000;
 const API_VERSION = '/api/v1';
 
 // Request ID middleware (must be early)
@@ -43,7 +45,11 @@ app.use((req, res, next) => {
 
 // Security & parsing
 app.use(helmet());
-app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
+const allowedOrigins = (process.env.CORS_ORIGINS || process.env.CORS_ORIGIN || 'http://localhost:3000')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: '1mb' }));
 
 // Health (no auth)
@@ -66,6 +72,8 @@ app.use(`${API_VERSION}/billing`, authMiddleware, billingRoutes);
 app.use(`${API_VERSION}/consents`, authMiddleware, consentRoutes);
 app.use(`${API_VERSION}/audit`, authMiddleware, auditRoutes);
 app.use(`${API_VERSION}/ai`, authMiddleware, aiRoutes);
+app.use(`${API_VERSION}/fhir`, authMiddleware, fhirRoutes);
+app.use(`${API_VERSION}/dashboard`, authMiddleware, dashboardRoutes);
 
 // 404
 app.use((req, res) => {
@@ -79,14 +87,50 @@ const server = app.listen(PORT, () => {
   logger.info({ port: PORT, version: API_VERSION }, 'MediCore backend started');
 });
 
+let aiCleanupPromise = null;
+function cleanupExpiredAIConversations() {
+  if (aiCleanupPromise) return aiCleanupPromise;
+  aiCleanupPromise = aiService.cleanupExpiredConversations()
+    .then((deletedCount) => {
+      if (deletedCount > 0) logger.info({ deleted_count: deletedCount }, 'Expired AI conversations purged');
+    })
+    .catch((error) => {
+      logger.error({ error }, 'Failed to purge expired AI conversations');
+    })
+    .finally(() => {
+      aiCleanupPromise = null;
+    });
+  return aiCleanupPromise;
+}
+
+const aiCleanupTimer = setInterval(() => {
+  cleanupExpiredAIConversations();
+}, 60_000);
+aiCleanupTimer.unref();
+cleanupExpiredAIConversations();
+
+async function shutdown(signal) {
+  logger.info(`${signal} received, shutting down gracefully`);
+  clearInterval(aiCleanupTimer);
+  server.close(async () => {
+    try {
+      const { pool } = require('./lib/db');
+      if (aiCleanupPromise) await aiCleanupPromise;
+      await pool.end();
+      logger.info('Server and database pool closed');
+    } catch (error) {
+      logger.error({ error }, 'Error closing database pool');
+      process.exitCode = 1;
+    }
+  });
+}
+
 process.on('SIGTERM', () => {
-  logger.info('SIGTERM received, shutting down gracefully');
-  server.close(() => logger.info('Server closed'));
+  shutdown('SIGTERM');
 });
 
 process.on('SIGINT', () => {
-  logger.info('SIGINT received, shutting down gracefully');
-  server.close(() => logger.info('Server closed'));
+  shutdown('SIGINT');
 });
 
 module.exports = app;

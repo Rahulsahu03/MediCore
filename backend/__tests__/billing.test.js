@@ -17,7 +17,7 @@ describe('Billing Controller', () => {
       });
 
       const { billingController } = require('../src/controllers/billing');
-      const req = { query: { page: '1', limit: '20' }, user: { id: 'u1', role: 'billing_officer' }, request_id: 'req-1' };
+      const req = { query: { page: '1', limit: '20' }, user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
 
       await billingController.list(req, res);
@@ -32,14 +32,14 @@ describe('Billing Controller', () => {
       mockQuery.mockResolvedValueOnce({ rows: [] });
 
       const { billingController } = require('../src/controllers/billing');
-      const req = { query: { patient_id: 'p1' }, user: { id: 'u1', role: 'billing_officer' }, request_id: 'req-1' };
+      const req = { query: { patient_id: 'p1' }, user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
 
       await billingController.list(req, res);
 
       const countCall = mockQuery.mock.calls[0];
-      expect(countCall[0]).toContain('patient_id = $1');
-      expect(countCall[1][0]).toBe('p1');
+      expect(countCall[0]).toContain('patient_id = $2');
+      expect(countCall[1][1]).toBe('p1');
     });
   });
 
@@ -48,7 +48,7 @@ describe('Billing Controller', () => {
       mockQuery.mockResolvedValueOnce({ rows: [{ id: 'inv1', total_amount: '150.00', status: 'draft' }] });
 
       const { billingController } = require('../src/controllers/billing');
-      const req = { params: { id: 'inv1' }, user: { id: 'u1', role: 'billing_officer' }, request_id: 'req-1' };
+      const req = { params: { id: 'inv1' }, user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
 
       await billingController.getById(req, res);
@@ -61,7 +61,7 @@ describe('Billing Controller', () => {
       mockQuery.mockResolvedValueOnce({ rows: [] });
 
       const { billingController } = require('../src/controllers/billing');
-      const req = { params: { id: 'missing' }, user: { id: 'u1', role: 'billing_officer' }, request_id: 'req-1' };
+      const req = { params: { id: 'missing' }, user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
       const next = jest.fn();
 
@@ -76,10 +76,13 @@ describe('Billing Controller', () => {
 
   describe('POST /api/v1/billing (create invoice)', () => {
     it('should create an invoice with line items and calculate total', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // transaction begin
       mockQuery.mockResolvedValueOnce({ rows: [] }); // idempotency check
       mockQuery.mockResolvedValueOnce({ rows: [{ id: 'inv-new', total_amount: '350.00' }] }); // insert invoice
       mockQuery.mockResolvedValueOnce({ rows: [] }); // line item 1
       mockQuery.mockResolvedValueOnce({ rows: [] }); // line item 2
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // audit event
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // transaction commit
 
       const { billingController } = require('../src/controllers/billing');
       const req = {
@@ -93,7 +96,7 @@ describe('Billing Controller', () => {
           due_date: '2026-12-30',
           idempotency_key: 'idem-inv-1'
         },
-        user: { id: 'u1', role: 'billing_officer' },
+        user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' },
         request_id: 'req-1'
       };
       const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
@@ -106,12 +109,14 @@ describe('Billing Controller', () => {
     });
 
     it('should return idempotent response for duplicate key', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // transaction begin
       mockQuery.mockResolvedValueOnce({ rows: [{ id: 'inv-existing' }] });
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // transaction commit
 
       const { billingController } = require('../src/controllers/billing');
       const req = {
         body: { patient_id: 'p1', line_items: [], idempotency_key: 'idem-dup' },
-        user: { id: 'u1', role: 'billing_officer' },
+        user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' },
         request_id: 'req-1'
       };
       const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
@@ -126,10 +131,15 @@ describe('Billing Controller', () => {
 
   describe('PUT /api/v1/billing/:id/record-payment', () => {
     it('should record payment and mark invoice as paid', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'inv1', status: 'paid' }] });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ status: 'issued' }] })
+        .mockResolvedValueOnce({ rows: [{ id: 'inv1', status: 'paid' }] })
+        .mockResolvedValueOnce({ rows: [] }) // audit
+        .mockResolvedValueOnce({ rows: [] }); // COMMIT
 
       const { billingController } = require('../src/controllers/billing');
-      const req = { params: { id: 'inv1' }, user: { id: 'u1', role: 'billing_officer' }, request_id: 'req-1' };
+      const req = { params: { id: 'inv1' }, user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
 
       await billingController.recordPayment(req, res);
@@ -139,10 +149,13 @@ describe('Billing Controller', () => {
     });
 
     it('should return 404 for non-existent invoice', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [] }) // missing invoice
+        .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
 
       const { billingController } = require('../src/controllers/billing');
-      const req = { params: { id: 'missing' }, user: { id: 'u1', role: 'billing_officer' }, request_id: 'req-1' };
+      const req = { params: { id: 'missing' }, user: { id: 'u1', role: 'billing_officer', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
       const next = jest.fn();
 

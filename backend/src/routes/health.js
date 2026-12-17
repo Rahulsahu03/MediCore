@@ -1,8 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { query } = require('express-validator');
-const { validateRequest } = require('../middleware/validate');
-const { pool } = require('../middleware/auth');
+const { pool } = require('../lib/db');
+const logger = require('../lib/logger');
 
 router.get(
   '/',
@@ -18,7 +17,8 @@ router.get(
       await pool.query('SELECT 1');
       res.json({ status: 'ready', database: 'connected', timestamp: new Date().toISOString() });
     } catch (err) {
-      res.status(503).json({ status: 'not ready', database: 'disconnected', error: err.message, timestamp: new Date().toISOString() });
+      logger.warn({ error: err.message }, 'Database readiness check failed');
+      res.status(503).json({ status: 'not ready', database: 'disconnected', timestamp: new Date().toISOString() });
     }
   }
 );

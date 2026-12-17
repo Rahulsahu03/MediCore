@@ -4,17 +4,16 @@ version: '3.8'
 services:
   # PostgreSQL Database
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: medicore-postgres
     environment:
       POSTGRES_DB: medicore
       POSTGRES_USER: medicore
-      POSTGRES_PASSWORD: medicore_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./migrations:/docker-entrypoint-initdb.d
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U medicore -d medicore"]
       interval: 10s
@@ -28,7 +27,7 @@ services:
     image: redis:7-alpine
     container_name: medicore-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -41,7 +40,9 @@ services:
 
   # Backend API (Node.js/Express)
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: medicore-backend
     depends_on:
       postgres:
@@ -51,10 +52,15 @@ services:
     environment:
       NODE_ENV: production
       PORT: 5000
-      DATABASE_URL: postgresql://medicore:medicore_password@postgres:5432/medicore
+      DATABASE_URL: postgresql://medicore:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/medicore
       REDIS_URL: redis://redis:6379
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?Set SEED_ADMIN_EMAIL in .env}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Set SEED_ADMIN_PASSWORD in .env}
+      SEED_ADMIN_FIRST_NAME: ${SEED_ADMIN_FIRST_NAME:-Hospital}
+      SEED_ADMIN_LAST_NAME: ${SEED_ADMIN_LAST_NAME:-Administrator}
+      SEED_TENANT_NAME: ${SEED_TENANT_NAME:-MediCore Demo Hospital}
       JWT_ACCESS_EXPIRY: 15m
       JWT_REFRESH_EXPIRY: 7d
       AI_PROVIDER: mock
@@ -66,6 +72,12 @@ services:
       CORS_ORIGINS: http://localhost:3000
     ports:
       - "5000:5000"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
     networks:
       - medicore-network
@@ -78,8 +90,8 @@ services:
       backend:
         condition: service_started
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:5000/api/v1
-      NEXT_PUBLIC_ANALYTICS_URL: http://localhost:8000
+      NEXT_PUBLIC_API_URL: /api/v1
+      NEXT_PUBLIC_ANALYTICS_URL: /analytics
     ports:
       - "3000:3000"
     restart: unless-stopped
@@ -95,6 +107,11 @@ services:
       ANALYTICS_HOST: 0.0.0.0
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
     restart: unless-stopped
     networks:
       - medicore-network

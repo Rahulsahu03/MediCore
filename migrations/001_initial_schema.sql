@@ -4,6 +4,14 @@
 
 -- Extensions
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') THEN
+    EXECUTE 'CREATE EXTENSION IF NOT EXISTS vector';
+  END IF;
+END
+$$;
 
 -- Tenants (multi-tenant isolation foundation)
 CREATE TABLE tenants (
@@ -41,7 +49,7 @@ CREATE TABLE refresh_tokens (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_refresh_tokens_user ON refresh_tokens(user_id);
+CREATE UNIQUE INDEX idx_refresh_tokens_user ON refresh_tokens(user_id);
 CREATE INDEX idx_refresh_tokens_token ON refresh_tokens(token);
 
 -- Departments
@@ -84,6 +92,7 @@ CREATE INDEX idx_providers_license ON providers(license_number);
 CREATE TABLE patients (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   first_name VARCHAR(100) NOT NULL,
   last_name VARCHAR(100) NOT NULL,
   email VARCHAR(255) UNIQUE NOT NULL,
@@ -131,9 +140,15 @@ CREATE UNIQUE INDEX idx_appointments_idempotency ON appointments(idempotency_key
 ALTER TABLE appointments ADD CONSTRAINT appointments_no_overlap
   EXCLUDE USING gist (
     provider_id WITH =,
-    tstzrange(scheduled_at, scheduled_at + (duration_minutes || ' minutes')::interval) WITH &&
+    tstzrange(
+      scheduled_at,
+      to_timestamp(
+        extract(epoch FROM (scheduled_at - TIMESTAMPTZ '1970-01-01 00:00:00+00'))
+        + duration_minutes * 60
+      )
+    ) WITH &&
   )
-  WHERE (status <> 'cancelled');
+  WHERE (status NOT IN ('cancelled', 'no_show'));
 
 -- Encounters
 CREATE TABLE encounters (
@@ -358,25 +373,35 @@ CREATE INDEX idx_documents_access_scope ON documents(access_scope);
 CREATE INDEX idx_documents_deleted ON documents(deleted);
 CREATE INDEX idx_documents_revoked ON documents(revoked);
 
-CREATE TABLE document_chunks (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  document_id UUID REFERENCES documents(id) ON DELETE CASCADE,
-  tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE,
-  chunk_index INTEGER NOT NULL,
-  content TEXT NOT NULL,
-  embedding vector(768),
-  embedding_version VARCHAR(50),
-  access_scope VARCHAR(50) NOT NULL DEFAULT 'all',
-  deleted BOOLEAN NOT NULL DEFAULT false,
-  revoked BOOLEAN NOT NULL DEFAULT false,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+DO $$
+DECLARE
+  embedding_type TEXT := 'REAL[]';
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'vector') THEN
+    embedding_type := 'vector(768)';
+  END IF;
+
+  EXECUTE format(
+    'CREATE TABLE document_chunks (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       document_id UUID REFERENCES documents(id) ON DELETE CASCADE,
+       tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE,
+       chunk_index INTEGER NOT NULL,
+       content TEXT NOT NULL,
+       embedding %s,
+       embedding_version VARCHAR(50),
+       access_scope VARCHAR(50) NOT NULL DEFAULT ''all'',
+       deleted BOOLEAN NOT NULL DEFAULT false,
+       revoked BOOLEAN NOT NULL DEFAULT false,
+       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+     )',
+    embedding_type
+  );
+END
+$$;
 
 CREATE INDEX idx_document_chunks_document ON document_chunks(document_id);
 CREATE INDEX idx_document_chunks_tenant ON document_chunks(tenant_id);
-
--- Enable pgvector extension (may fail if not installed - graceful)
--- CREATE EXTENSION IF NOT EXISTS vector;
 
 -- Seed tenants
 INSERT INTO tenants (name, slug) VALUES ('MediCore Demo Hospital', 'medicore-demo') ON CONFLICT (slug) DO NOTHING;

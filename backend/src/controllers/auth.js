@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { pool } = require('../middleware/auth');
+const { pool, transaction } = require('../lib/db');
 const { asyncHandler } = require('../middleware/async-handler');
 const { JWT_SECRET, JWT_REFRESH_SECRET } = require('../middleware/auth');
 const { auditLog } = require('../services/audit-service');
@@ -19,47 +19,70 @@ function generateTokens(user) {
   return { accessToken, refreshToken };
 }
 
-async function storeRefreshToken(userId, token) {
-  await pool.query(
+async function storeRefreshToken(userId, token, db = pool) {
+  await db.query(
     `INSERT INTO refresh_tokens (user_id, token, expires_at, created_at)
      VALUES ($1, $2, NOW() + interval '7 days', NOW())
-     ON CONFLICT (user_id) DO UPDATE SET token = $2, expires_at = NOW() + interval '7 days', created_at = NOW()`,
+     ON CONFLICT (user_id) DO UPDATE SET token = $2, revoked = false,
+       expires_at = NOW() + interval '7 days', created_at = NOW()`,
     [userId, token]
   );
 }
 
-async function isRevoked(token) {
-  const result = await pool.query('SELECT 1 FROM refresh_tokens WHERE token = $1 AND revoked = true LIMIT 1', [token]);
+async function findActiveRefreshToken(client, token, userId) {
+  const result = await client.query(
+    `SELECT user_id FROM refresh_tokens
+     WHERE token = $1 AND user_id = $2 AND revoked = false AND expires_at > NOW()
+     FOR UPDATE`,
+    [token, userId]
+  );
   return result.rows.length > 0;
 }
 
 const authController = {
   register: asyncHandler(async (req, res) => {
-    const { email, password, role, first_name, last_name } = req.body;
-    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-    if (existing.rows.length > 0) {
-      const err = new Error('Email already registered');
-      err.statusCode = 409;
-      err.code = 'EMAIL_EXISTS';
-      throw err;
-    }
+    const { email, password, first_name, last_name, date_of_birth, phone, gender } = req.body;
     const passwordHash = await bcrypt.hash(password, 10);
-    const result = await pool.query(
-      `INSERT INTO users (email, password_hash, role, first_name, last_name, created_at)
-       VALUES ($1, $2, $3, $4, $5, NOW())
-       RETURNING id, email, role, first_name, last_name`,
-      [email, passwordHash, role, first_name, last_name]
-    );
-    const tokens = generateTokens(result.rows[0]);
-    await storeRefreshToken(result.rows[0].id, tokens.refreshToken);
-    await auditLog(pool, {
-      user_id: result.rows[0].id,
-      action: 'REGISTER',
-      resource_type: 'user',
-      resource_id: result.rows[0].id,
-      metadata: { request_id: req.request_id }
+    const registered = await transaction(async (client) => {
+      const existingUser = await client.query('SELECT id FROM users WHERE email = $1 LIMIT 1', [email]);
+      const existingPatient = await client.query('SELECT id FROM patients WHERE email = $1 LIMIT 1', [email]);
+      if (existingUser.rows.length || existingPatient.rows.length) {
+        const err = new Error('Email already registered. Contact your hospital to link an existing patient record.');
+        err.statusCode = 409;
+        err.code = 'EMAIL_EXISTS';
+        throw err;
+      }
+
+      const userResult = await client.query(
+        `INSERT INTO users (tenant_id, email, password_hash, role, first_name, last_name, created_at)
+         VALUES ((SELECT id FROM tenants WHERE slug = 'medicore-demo'), $1, $2, 'patient', $3, $4, NOW())
+         RETURNING id, tenant_id, email, role, first_name, last_name`,
+        [email, passwordHash, first_name, last_name]
+      );
+      if (!userResult.rows.length || !userResult.rows[0].tenant_id) {
+        const err = new Error('Patient registration is temporarily unavailable.');
+        err.statusCode = 503;
+        err.code = 'REGISTRATION_UNAVAILABLE';
+        throw err;
+      }
+      const user = userResult.rows[0];
+      await client.query(
+        `INSERT INTO patients (tenant_id, user_id, first_name, last_name, email, phone, date_of_birth, gender, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $2)`,
+        [user.tenant_id, user.id, first_name, last_name, email, phone || null, date_of_birth, gender || null]
+      );
+      const tokens = generateTokens(user);
+      await storeRefreshToken(user.id, tokens.refreshToken, client);
+      await auditLog(client, {
+        user_id: user.id,
+        action: 'REGISTER',
+        resource_type: 'user',
+        resource_id: user.id,
+        metadata: { request_id: req.request_id }
+      });
+      return { user, ...tokens };
     });
-    res.status(201).json({ data: { user: result.rows[0], ...tokens }, request_id: req.request_id });
+    res.status(201).json({ data: registered, request_id: req.request_id });
   }),
 
   login: asyncHandler(async (req, res) => {
@@ -99,12 +122,6 @@ const authController = {
       err.code = 'VALIDATION_ERROR';
       throw err;
     }
-    if (await isRevoked(refresh_token)) {
-      const err = new Error('Token revoked');
-      err.statusCode = 401;
-      err.code = 'TOKEN_REVOKED';
-      throw err;
-    }
     let decoded;
     try {
       decoded = jwt.verify(refresh_token, JWT_REFRESH_SECRET);
@@ -114,17 +131,29 @@ const authController = {
       e.code = 'INVALID_TOKEN';
       throw e;
     }
-    const userResult = await pool.query('SELECT id, email, role, first_name, last_name FROM users WHERE id = $1', [decoded.sub]);
-    if (userResult.rows.length === 0) {
-      const err = new Error('User not found');
-      err.statusCode = 404;
-      err.code = 'NOT_FOUND';
-      throw err;
-    }
-    const user = userResult.rows[0];
-    const tokens = generateTokens(user);
-    await storeRefreshToken(user.id, tokens.refreshToken);
-    res.json({ data: { user, ...tokens }, request_id: req.request_id });
+    const refreshed = await transaction(async (client) => {
+      if (!(await findActiveRefreshToken(client, refresh_token, decoded.sub))) {
+        const err = new Error('Refresh token is expired, revoked, or already rotated.');
+        err.statusCode = 401;
+        err.code = 'INVALID_TOKEN';
+        throw err;
+      }
+      const userResult = await client.query(
+        'SELECT id, tenant_id, email, role, first_name, last_name FROM users WHERE id = $1',
+        [decoded.sub]
+      );
+      if (userResult.rows.length === 0) {
+        const err = new Error('User not found');
+        err.statusCode = 404;
+        err.code = 'NOT_FOUND';
+        throw err;
+      }
+      const user = userResult.rows[0];
+      const tokens = generateTokens(user);
+      await storeRefreshToken(user.id, tokens.refreshToken, client);
+      return { user, ...tokens };
+    });
+    res.json({ data: refreshed, request_id: req.request_id });
   }),
 
   revoke: asyncHandler(async (req, res) => {

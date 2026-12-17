@@ -11,23 +11,28 @@ describe('Auth Controller', () => {
 
   describe('POST /api/v1/auth/register', () => {
     it('should register a new user and return tokens', async () => {
-      // Email not found
-      mockQuery.mockResolvedValueOnce({ rows: [] });
-      // Insert user
-      mockQuery.mockResolvedValueOnce({
-        rows: [{ id: 'user-123', email: 'test@example.com', role: 'patient', first_name: 'Test', last_name: 'User' }]
-      });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [] }) // existing user
+        .mockResolvedValueOnce({ rows: [] }) // existing patient
+        .mockResolvedValueOnce({
+          rows: [{ id: 'user-123', tenant_id: 'tenant-1', email: 'test@example.com', role: 'patient', first_name: 'Test', last_name: 'User' }]
+        }) // insert user
+        .mockResolvedValueOnce({ rows: [] }) // insert patient profile
+        .mockResolvedValueOnce({ rows: [] }) // refresh token
+        .mockResolvedValueOnce({ rows: [] }) // audit
+        .mockResolvedValueOnce({ rows: [] }); // commit
 
       const { authController } = require('../src/controllers/auth');
       const req = {
-        body: { email: 'test@example.com', password: 'SecurePass123!', role: 'patient', first_name: 'Test', last_name: 'User' },
+        body: { email: 'test@example.com', password: 'SecurePass123!', role: 'patient', first_name: 'Test', last_name: 'User', date_of_birth: '1990-04-15' },
         request_id: 'req-123'
       };
       const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
 
       await authController.register(req, res);
 
-      expect(mockQuery).toHaveBeenCalledTimes(4); // check existing, insert user, store refresh token + audit
+      expect(mockQuery).toHaveBeenCalledTimes(8);
       expect(res.status).toHaveBeenCalledWith(201);
       const body = res.json.mock.calls[0][0];
       expect(body.data.user.email).toBe('test@example.com');
@@ -36,7 +41,11 @@ describe('Auth Controller', () => {
     });
 
     it('should return 409 if email already registered', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'existing' }] });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // begin
+        .mockResolvedValueOnce({ rows: [{ id: 'existing' }] }) // existing user
+        .mockResolvedValueOnce({ rows: [] }) // existing patient
+        .mockResolvedValueOnce({ rows: [] }); // rollback
 
       const { authController } = require('../src/controllers/auth');
       const req = {
@@ -94,13 +103,16 @@ describe('Auth Controller', () => {
 
   describe('POST /api/v1/auth/refresh', () => {
     it('should refresh access token with valid refresh token', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [] }); // not revoked
-      // Verify JWT
       const decoded = { sub: 'user-123', email: 'test@example.com' };
       jest.spyOn(jwt, 'verify').mockReturnValue(decoded);
-      mockQuery.mockResolvedValueOnce({
-        rows: [{ id: 'user-123', email: 'test@example.com', role: 'patient', first_name: 'Test', last_name: 'User' }]
-      });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ user_id: 'user-123' }] }) // active token lock
+        .mockResolvedValueOnce({
+          rows: [{ id: 'user-123', tenant_id: 'tenant-1', email: 'test@example.com', role: 'patient', first_name: 'Test', last_name: 'User' }]
+        }) // user lookup
+        .mockResolvedValueOnce({ rows: [] }) // token rotation
+        .mockResolvedValueOnce({ rows: [] }); // COMMIT
 
       const { authController } = require('../src/controllers/auth');
       const req = { body: { refresh_token: 'valid-refresh-token' }, request_id: 'req-123' };
@@ -114,8 +126,12 @@ describe('Auth Controller', () => {
       jwt.verify.mockRestore();
     });
 
-    it('should return 401 for revoked token', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ token: 'revoked' }] });
+    it('should reject a revoked or already rotated token', async () => {
+      jest.spyOn(jwt, 'verify').mockReturnValue({ sub: 'user-123', email: 'test@example.com' });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [] }) // active token lookup
+        .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
 
       const { authController } = require('../src/controllers/auth');
       const req = { body: { refresh_token: 'revoked-token' }, request_id: 'req-123' };
@@ -127,7 +143,8 @@ describe('Auth Controller', () => {
       expect(next).toHaveBeenCalled();
       const err = next.mock.calls[0][0];
       expect(err.statusCode).toBe(401);
-      expect(err.code).toBe('TOKEN_REVOKED');
+      expect(err.code).toBe('INVALID_TOKEN');
+      jwt.verify.mockRestore();
     });
   });
 

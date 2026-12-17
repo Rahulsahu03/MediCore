@@ -1,28 +1,31 @@
-# MediCore Frontend Dockerfile
-FROM node:22-alpine AS builder
+FROM node:22-alpine AS deps
 
 WORKDIR /app
-
-# Install dependencies
 COPY package.json package-lock.json ./
 RUN npm ci
 
-# Copy application code
-COPY . .
+FROM node:22-alpine AS builder
 
-# Build the application
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN mkdir -p public
 RUN npm run build
 
-# Production stage with nginx
-FROM nginx:alpine AS runner
+FROM node:22-alpine AS runner
 
-COPY --from=builder /app/.next /usr/share/nginx/html/_next
-COPY --from=builder /app/public /usr/share/nginx/html/public
-COPY --from=builder /app/next.config.js /usr/share/nginx/html/next.config.js
+WORKDIR /app
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
 
-# Copy nginx configuration
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/next.config.js ./next.config.js
+RUN mkdir -p /app/.next/cache && chown -R node:node /app
+
+USER node
 
 EXPOSE 3000
-
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["npm", "start"]

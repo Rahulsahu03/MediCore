@@ -10,9 +10,12 @@ router.post(
   [
     body('email').isEmail().normalizeEmail(),
     body('password').isLength({ min: 8 }),
-    body('role').isIn(['patient', 'receptionist', 'doctor', 'nurse', 'laboratory_technician', 'billing_officer', 'hospital_administrator']),
+    body('role').equals('patient'),
     body('first_name').trim().notEmpty(),
-    body('last_name').trim().notEmpty()
+    body('last_name').trim().notEmpty(),
+    body('date_of_birth').isISO8601({ strict: true }).custom((value) => new Date(value) < new Date()),
+    body('phone').optional().trim().isLength({ max: 50 }),
+    body('gender').optional().trim().isLength({ max: 20 })
   ],
   validateRequest,
   asyncHandler(authController.register)
@@ -39,6 +42,6 @@ router.post(
   asyncHandler(authController.revoke)
 );
 
-router.get('/me', asyncHandler(authController.me));
+router.get('/me', require('../middleware/auth').authMiddleware, asyncHandler(authController.me));
 
 module.exports = router;

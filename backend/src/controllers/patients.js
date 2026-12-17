@@ -1,7 +1,6 @@
 const { pool } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/async-handler');
-const logger = require('../lib/logger');
-const { buildRecordAccessFilter } = require('../middleware/record-level-auth');
+const { canAccessPatient } = require('../middleware/record-level-auth');
 const { auditLog } = require('../services/audit-service');
 
 function paginate(page, limit) {
@@ -31,15 +30,36 @@ const patientsController = {
     let params = [];
     let paramIndex = 1;
 
-    // Role-based filtering
+    // Tenant and record relationship filtering
     if (user.role === 'patient') {
-      whereClauses.push(`id = $${paramIndex++}`);
+      whereClauses.push(`user_id = $${paramIndex++}`);
       params.push(user.id);
+      whereClauses.push(`tenant_id = $${paramIndex++}`);
+      params.push(user.tenant_id);
     } else if (user.role === 'doctor' || user.role === 'nurse') {
       whereClauses.push(`EXISTS (
-        SELECT 1 FROM encounters e WHERE e.patient_id = patients.id AND e.provider_id = $${paramIndex}
+        SELECT 1
+        FROM encounters e
+        JOIN providers p ON p.id = e.provider_id AND p.tenant_id = e.tenant_id
+        WHERE e.patient_id = patients.id
+          AND e.tenant_id = patients.tenant_id
+          AND p.user_id = $${paramIndex}
+          AND EXISTS (
+            SELECT 1 FROM consents c
+            WHERE c.patient_id = patients.id
+              AND c.tenant_id = patients.tenant_id
+              AND c.consent_type = 'clinical_access'
+              AND c.granted = true
+              AND (c.expires_at IS NULL OR c.expires_at > NOW())
+          )
       )`);
       params.push(user.id);
+      paramIndex++;
+      whereClauses.push(`tenant_id = $${paramIndex++}`);
+      params.push(user.tenant_id);
+    } else {
+      whereClauses.push(`tenant_id = $${paramIndex++}`);
+      params.push(user.tenant_id);
     }
 
     if (req.query.search) {
@@ -55,10 +75,12 @@ const patientsController = {
     );
     const total = parseInt(countResult.rows[0].count);
 
+    const patientFields = user.role === 'billing_officer'
+      ? 'id, first_name, last_name'
+      : `id, first_name, last_name, email, phone, date_of_birth, gender,
+         address, emergency_contact_name, emergency_contact_phone, created_at, updated_at`;
     const dataResult = await pool.query(
-      `SELECT id, first_name, last_name, email, phone, date_of_birth, gender,
-              address, emergency_contact_name, emergency_contact_phone,
-              created_at, updated_at
+      `SELECT ${patientFields}
        FROM patients ${where}
        ORDER BY created_at DESC
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
@@ -77,8 +99,8 @@ const patientsController = {
     const user = req.user;
 
     // Record-level authorization
-    const access = buildRecordAccessFilter(req, 'patients', 'id');
-    if (!access.allowed) {
+    const allowed = await canAccessPatient(req, id);
+    if (!allowed) {
       const err = new Error('Forbidden');
       err.statusCode = 403;
       err.code = 'FORBIDDEN';
@@ -100,8 +122,8 @@ const patientsController = {
       `SELECT id, first_name, last_name, email, phone, date_of_birth, gender,
               address, emergency_contact_name, emergency_contact_phone,
               created_at, updated_at
-       FROM patients WHERE id = $1`,
-      [id]
+       FROM patients WHERE id = $1 AND tenant_id = $2`,
+      [id, user.tenant_id]
     );
 
     if (result.rows.length === 0) {
@@ -130,12 +152,12 @@ const patientsController = {
     } = req.body;
 
     const result = await pool.query(
-      `INSERT INTO patients (first_name, last_name, email, phone, date_of_birth, gender,
+      `INSERT INTO patients (tenant_id, first_name, last_name, email, phone, date_of_birth, gender,
                              address, emergency_contact_name, emergency_contact_phone, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING id, first_name, last_name, email, phone, date_of_birth, gender,
                  address, emergency_contact_name, emergency_contact_phone, created_at`,
-      [first_name, last_name, email, phone, date_of_birth, gender,
+      [user.tenant_id, first_name, last_name, email, phone, date_of_birth, gender,
        address, emergency_contact_name, emergency_contact_phone, user.id]
     );
 
@@ -153,14 +175,6 @@ const patientsController = {
   update: asyncHandler(async (req, res) => {
     const { id } = req.params;
     const user = req.user;
-
-    const access = buildRecordAccessFilter(req, 'patients', 'id');
-    if (!access.allowed) {
-      const err = new Error('Forbidden');
-      err.statusCode = 403;
-      err.code = 'FORBIDDEN';
-      throw err;
-    }
 
     const fields = [];
     const values = [];
@@ -182,12 +196,20 @@ const patientsController = {
       throw err;
     }
 
+    const allowed = await canAccessPatient(req, id, { write: true });
+    if (!allowed) {
+      const err = new Error('Forbidden');
+      err.statusCode = 403;
+      err.code = 'FORBIDDEN';
+      throw err;
+    }
+
     values.push(id);
     const result = await pool.query(
-      `UPDATE patients SET ${fields.join(', ')}, updated_at = NOW() WHERE id = $${paramIndex}
+      `UPDATE patients SET ${fields.join(', ')}, updated_at = NOW() WHERE id = $${paramIndex} AND tenant_id = $${paramIndex + 1}
        RETURNING id, first_name, last_name, email, phone, date_of_birth, gender,
                  address, emergency_contact_name, emergency_contact_phone, updated_at`,
-      values
+      [...values, user.tenant_id]
     );
 
     if (result.rows.length === 0) {

@@ -7,14 +7,15 @@ const providersController = {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 20;
     const offset = (page - 1) * limit;
-    const params = [];
-    let paramIndex = 1;
-    let where = '';
+    const params = [req.user.tenant_id];
+    let paramIndex = 2;
+    const filters = ['tenant_id = $1'];
 
     if (req.query.department_id) {
-      where = `WHERE department_id = $${paramIndex++}`;
+      filters.push(`department_id = $${paramIndex++}`);
       params.push(req.query.department_id);
     }
+    const where = `WHERE ${filters.join(' AND ')}`;
 
     const countResult = await pool.query(`SELECT COUNT(*) FROM providers ${where}`, params);
     const total = parseInt(countResult.rows[0].count);
@@ -39,8 +40,8 @@ const providersController = {
     const result = await pool.query(
       `SELECT id, first_name, last_name, email, specialty, department_id, license_number,
               phone, is_active, created_at, updated_at
-       FROM providers WHERE id = $1`,
-      [req.params.id]
+       FROM providers WHERE id = $1 AND tenant_id = $2`,
+      [req.params.id, req.user.tenant_id]
     );
     if (result.rows.length === 0) {
       const err = new Error('Provider not found');
@@ -56,12 +57,12 @@ const providersController = {
     const { first_name, last_name, email, specialty, department_id, license_number, phone } = req.body;
 
     const result = await pool.query(
-      `INSERT INTO providers (first_name, last_name, email, specialty, department_id,
+      `INSERT INTO providers (tenant_id, first_name, last_name, email, specialty, department_id,
                              license_number, phone, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id, first_name, last_name, email, specialty, department_id,
                  license_number, phone, is_active, created_at`,
-      [first_name, last_name, email, specialty, department_id, license_number, phone, user.id]
+      [user.tenant_id, first_name, last_name, email, specialty, department_id, license_number, phone, user.id]
     );
 
     await auditLog(pool, {

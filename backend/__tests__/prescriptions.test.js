@@ -95,10 +95,15 @@ describe('Prescriptions Controller', () => {
 
   describe('PUT /api/v1/prescriptions/:id', () => {
     it('should update prescription status', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'rx1', status: 'completed' }] });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ status: 'active' }] }) // lock current status
+        .mockResolvedValueOnce({ rows: [{ id: 'rx1', status: 'completed' }] }) // update
+        .mockResolvedValueOnce({ rows: [] }) // audit
+        .mockResolvedValueOnce({ rows: [] }); // COMMIT
 
       const { prescriptionsController } = require('../src/controllers/prescriptions');
-      const req = { params: { id: 'rx1' }, body: { status: 'completed' }, user: { id: 'u1', role: 'doctor' }, request_id: 'req-1' };
+      const req = { params: { id: 'rx1' }, body: { status: 'completed' }, user: { id: 'u1', role: 'doctor', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
 
       await prescriptionsController.update(req, res);
@@ -108,10 +113,13 @@ describe('Prescriptions Controller', () => {
     });
 
     it('should return 404 for non-existent prescription', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [] }) // BEGIN
+        .mockResolvedValueOnce({ rows: [] }) // missing record
+        .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
 
       const { prescriptionsController } = require('../src/controllers/prescriptions');
-      const req = { params: { id: 'missing' }, body: { status: 'cancelled' }, user: { id: 'u1', role: 'doctor' }, request_id: 'req-1' };
+      const req = { params: { id: 'missing' }, body: { status: 'cancelled' }, user: { id: 'u1', role: 'doctor', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
       const next = jest.fn();
 

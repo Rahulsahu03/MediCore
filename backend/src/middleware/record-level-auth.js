@@ -1,52 +1,45 @@
-const { Pool } = require('pg');
+const { pool } = require('../lib/db');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL
-});
+async function canAccessPatient(req, patientId, { write = false } = {}) {
+  const { id: userId, role, tenant_id: tenantId } = req.user;
 
-function buildRecordAccessFilter(req, resourceType, resourceIdParam = 'id') {
-  const user = req.user;
-  const resourceId = req.params[resourceIdParam];
-
-  // Admin can access everything
-  if (user.role === 'hospital_administrator') {
-    return { allowed: true, filter: '' };
+  if (role === 'hospital_administrator' || role === 'receptionist') {
+    return Boolean(tenantId);
   }
 
-  // Doctor/nurse can access records for patients they have encounters/appointments with
-  if (['doctor', 'nurse'].includes(user.role)) {
-    return {
-      allowed: true,
-      filter: `
-        AND EXISTS (
-          SELECT 1 FROM encounters e
-          WHERE e.patient_id = $1 AND e.provider_id = $2
-        )
-      `,
-      params: [resourceId, user.id]
-    };
+  if (role === 'patient') {
+    const result = await pool.query(
+      `SELECT 1 FROM patients
+       WHERE id = $1 AND user_id = $2 AND tenant_id = $3
+       LIMIT 1`,
+      [patientId, userId, tenantId]
+    );
+    return result.rows.length > 0;
   }
 
-  // Receptionist can access patient registration data
-  if (user.role === 'receptionist') {
-    return { allowed: true, filter: '' };
+  if (!write && ['doctor', 'nurse'].includes(role)) {
+    const result = await pool.query(
+      `SELECT 1
+       FROM patients patient
+       WHERE patient.id = $1
+         AND patient.tenant_id = $3
+         AND EXISTS (
+           SELECT 1
+           FROM encounters encounter
+           JOIN providers provider
+             ON provider.id = encounter.provider_id
+            AND provider.tenant_id = encounter.tenant_id
+           WHERE encounter.patient_id = patient.id
+             AND encounter.tenant_id = patient.tenant_id
+             AND provider.user_id = $2
+         )
+       LIMIT 1`,
+      [patientId, userId, tenantId]
+    );
+    return result.rows.length > 0;
   }
 
-  // Billing officer can access billing-related patient data
-  if (user.role === 'billing_officer') {
-    return { allowed: true, filter: '' };
-  }
-
-  // Patient can only access their own records
-  if (user.role === 'patient') {
-    return {
-      allowed: true,
-      filter: `AND $1 = $2`,
-      params: [resourceId, user.id]
-    };
-  }
-
-  return { allowed: false, filter: '' };
+  return false;
 }
 
-module.exports = { buildRecordAccessFilter };
+module.exports = { canAccessPatient };

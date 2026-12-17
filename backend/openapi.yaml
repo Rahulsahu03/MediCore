@@ -11,7 +11,7 @@ info:
     - Appointment scheduling with concurrency safety
     - Idempotent operations for appointments and billing
     - Audit logging for all mutating operations
-    - AI-powered clinical insights (mock provider)
+    - Consent-aware AI workflow assistant (mock by default; optional compatible provider)
   version: 1.0.0
   contact:
     name: MediCore Support
@@ -58,10 +58,78 @@ tags:
     description: Audit logs
   - name: ai
     description: AI clinical insights
+  - name: dashboard
+    description: Role- and tenant-scoped operational aggregates
+  - name: fhir
+    description: Synthetic local FHIR mapping and exchange sandbox; no external FHIR endpoints are called
   - name: health
     description: Health checks
 
 paths:
+  /dashboard/overview:
+    get:
+      tags: [dashboard]
+      summary: Return role-scoped dashboard totals
+      description: |
+        Aggregates are restricted to the authenticated tenant and role. Patient and clinician views
+        follow record-level access and clinical-consent rules. Metrics the role cannot view are null.
+      parameters:
+        - in: query
+          name: date
+          schema:
+            type: string
+            format: date
+          description: Local calendar date used for today's appointment totals.
+        - in: query
+          name: timezone
+          schema:
+            type: string
+            maxLength: 64
+          description: IANA timezone used to calculate the local calendar-day boundary.
+      responses:
+        '200':
+          description: Role-scoped operational metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      patients:
+                        nullable: true
+                        type: object
+                        properties:
+                          total:
+                            type: integer
+                      appointments:
+                        nullable: true
+                        type: object
+                        properties:
+                          today:
+                            type: integer
+                          upcoming:
+                            type: integer
+                      providers:
+                        nullable: true
+                        type: object
+                        properties:
+                          active:
+                            type: integer
+                      billing:
+                        nullable: true
+                        type: object
+                        properties:
+                          pending:
+                            type: number
+                  request_id:
+                    type: string
+        '401':
+          description: Authentication required
+        '403':
+          description: The user's role cannot access the dashboard
+
   /auth/register:
     post:
       tags: [auth]
@@ -159,8 +227,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/schemas/PageParam'
-        - $ref: '#/components/schemas/LimitParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
         - in: query
           name: search
           schema:
@@ -238,8 +306,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/schemas/PageParam'
-        - $ref: '#/components/schemas/LimitParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
         - in: query
           name: provider_id
           schema:
@@ -273,6 +341,7 @@ paths:
     post:
       tags: [appointments]
       summary: Create an appointment
+      description: For providers with configured weekly hours, the requested interval must fit within that provider's local-time schedule.
       security:
         - bearerAuth: []
       requestBody:
@@ -289,7 +358,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AppointmentResponse'
         '409':
-          description: Appointment conflict (overlap)
+          description: Appointment overlaps another booking or is outside configured provider availability
           content:
             application/json:
               schema:
@@ -300,6 +369,270 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /appointments/availability:
+    get:
+      tags: [appointments]
+      summary: List free appointment slots in provider local time
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: provider_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: date
+          required: true
+          description: Local calendar date for the provider's configured timezone
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: duration_minutes
+          schema:
+            type: integer
+            minimum: 15
+            maximum: 480
+            default: 30
+      responses:
+        '200':
+          description: Future unbooked slots with UTC start and local display time
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [starts_at, local_time, timezone]
+                      properties:
+                        starts_at:
+                          type: string
+                          format: date-time
+                        local_time:
+                          type: string
+                        timezone:
+                          type: string
+
+    post:
+      tags: [appointments]
+      summary: Add weekly provider availability
+      description: Hospital administrators configure non-overlapping weekly hours using an IANA timezone.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider_id, day_of_week, start_time, end_time, timezone]
+              properties:
+                provider_id:
+                  type: string
+                  format: uuid
+                day_of_week:
+                  type: integer
+                  minimum: 0
+                  maximum: 6
+                  description: Sunday is 0, Saturday is 6
+                start_time:
+                  type: string
+                  pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                end_time:
+                  type: string
+                  pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                timezone:
+                  type: string
+                  example: America/New_York
+      responses:
+        '201':
+          description: Weekly provider hours created
+        '403':
+          description: Administrator role required
+        '409':
+          description: Schedule overlaps existing provider hours
+
+  /appointments/waitlist:
+    get:
+      tags: [appointments]
+      summary: List waitlist requests visible to the authenticated user
+      description: Patients see only their own entries; clinicians are limited to their assigned provider; staff are limited to their tenant.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Scoped waitlist entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        patient_id:
+                          type: string
+                          format: uuid
+                        provider_id:
+                          type: string
+                          format: uuid
+                          nullable: true
+                        appointment_id:
+                          type: string
+                          format: uuid
+                          nullable: true
+                        appointment_type:
+                          type: string
+                        requested_date:
+                          type: string
+                          format: date
+                        time_preference:
+                          type: string
+                          enum: [any, morning, afternoon, evening]
+                        status:
+                          type: string
+                          enum: [waiting, contacted, booked, cancelled]
+
+    post:
+      tags: [appointments]
+      summary: Join an appointment waitlist
+      description: Patient identity is taken from the authenticated account for patient users; submitted patient_id is not trusted.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointment_type, requested_date]
+              properties:
+                patient_id:
+                  type: string
+                  format: uuid
+                  description: Required for staff; ignored for patient accounts.
+                provider_id:
+                  type: string
+                  format: uuid
+                appointment_type:
+                  type: string
+                  maxLength: 50
+                requested_date:
+                  type: string
+                  format: date
+                time_preference:
+                  type: string
+                  enum: [any, morning, afternoon, evening]
+      responses:
+        '201':
+          description: Waitlist request created
+        '404':
+          description: Patient profile or selected provider not found in tenant
+
+  /appointments/availability/schedules:
+    get:
+      tags: [appointments]
+      summary: List weekly hours for a provider
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: provider_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Weekly provider hours
+
+  /appointments/availability/{id}:
+    delete:
+      tags: [appointments]
+      summary: Remove a weekly provider-hours block
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Provider-hours block removed
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /appointments/waitlist/{id}/cancel:
+    post:
+      tags: [appointments]
+      summary: Cancel an active waitlist request
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Waitlist request cancelled
+        '404':
+          description: Request not found or not visible to the caller
+        '409':
+          description: Request is no longer cancellable
+
+  /appointments/waitlist/{id}:
+    put:
+      tags: [appointments]
+      summary: Mark a waitlist request contacted or booked
+      description: Booking requires a scheduled appointment in the same tenant for the same patient and, when selected, provider.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [contacted, booked]
+                appointment_id:
+                  type: string
+                  format: uuid
+                  description: Required when status is booked
+      responses:
+        '200':
+          description: Waitlist request updated
+        '403':
+          description: Receptionist or hospital administrator role required
+        '409':
+          description: Invalid waitlist transition or appointment mismatch
 
   /appointments/{id}:
     get:
@@ -372,8 +705,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/schemas/PageParam'
-        - $ref: '#/components/schemas/LimitParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
       responses:
         '200':
           description: Paginated provider list
@@ -408,8 +741,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/schemas/PageParam'
-        - $ref: '#/components/schemas/LimitParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
       responses:
         '200':
           description: Paginated department list
@@ -481,10 +814,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConsentResponse'
 
-  /ai/insights:
+  /ai/ask:
     post:
       tags: [ai]
-      summary: Generate AI clinical insights
+      summary: Ask the optional AI workflow assistant
+      description: Patient context is loaded server-side only after tenant, record-access, and applicable consent checks. Caller-supplied context is not accepted. The assistant does not diagnose, recommend treatment, or modify records.
       security:
         - bearerAuth: []
       requestBody:
@@ -492,16 +826,241 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AIInsightsRequest'
+              $ref: '#/components/schemas/AIAskRequest'
       responses:
         '200':
-          description: AI insights generated
+          description: Assistant response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AIInsightsResponse'
-        '503':
-          description: AI service unavailable
+                $ref: '#/components/schemas/AIAskResponse'
+        '403':
+          description: Patient access or applicable consent denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: User request limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /ai/conversations:
+    get:
+      tags: [ai]
+      summary: List the authenticated user's in-memory assistant conversations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: User- and tenant-scoped conversation summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        conversation_id:
+                          type: string
+                        last_message:
+                          type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                        feedback:
+                          type: object
+                          nullable: true
+                  meta:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      page:
+                        type: integer
+                      limit:
+                        type: integer
+                  request_id:
+                    type: string
+
+  /ai/feedback:
+    post:
+      tags: [ai]
+      summary: Submit private feedback for an assistant conversation
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id, helpful]
+              properties:
+                conversation_id:
+                  type: string
+                helpful:
+                  type: boolean
+                correction:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Feedback recorded in the in-memory conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      conversation_id:
+                        type: string
+                      helpful:
+                        type: boolean
+                      correction_recorded:
+                        type: boolean
+                  request_id:
+                    type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /ai/health:
+    get:
+      tags: [ai]
+      summary: Get assistant configuration status
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Assistant enabled/provider status without secrets
+
+  /fhir/{resourceType}/{id}:
+    get:
+      tags: [fhir]
+      summary: Export a local record as a synthetic FHIR resource
+      description: Maps only explicitly sandbox-tagged synthetic records, subject to tenant/record access and consent checks. This is not a production interoperability endpoint.
+      parameters:
+        - in: path
+          name: resourceType
+          required: true
+          schema:
+            type: string
+            enum: [Patient, Appointment, Encounter, Observation]
+        - in: path
+          name: id
+          required: true
+          description: Local UUID-backed FHIR resource id
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Mapped synthetic FHIR resource
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/FhirSandboxResource'
+        '400':
+          description: Unsupported resource type or invalid id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Consent or authorization required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Record not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /fhir/{resourceType}:
+    post:
+      tags: [fhir]
+      summary: Import a synthetic FHIR resource into local records
+      description: Creates a tenant-local synthetic record from one of the four supported FHIR resource types, marks it as sandbox data, and audits the mutation. UUID ids/references are required when supplied; no arbitrary URLs or external systems are used.
+      parameters:
+        - in: path
+          name: resourceType
+          required: true
+          schema:
+            type: string
+            enum: [Patient, Appointment, Encounter, Observation]
+      requestBody:
+        required: true
+        content:
+          application/fhir+json:
+            schema:
+              $ref: '#/components/schemas/FhirSandboxResource'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FhirSandboxResource'
+      responses:
+        '201':
+          description: Synthetic local record created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FhirImportResponse'
+        '400':
+          description: Invalid FHIR resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Role or record-level authorization denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /fhir/sandbox/notifications:
+    post:
+      tags: [fhir]
+      summary: Record an email or SMS notification simulation
+      description: Returns an in-memory sandbox receipt and audits the attempt for a sandbox-tagged synthetic patient. No email, SMS, or other real message is sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patient_id, channel, message]
+              properties:
+                patient_id:
+                  type: string
+                  format: uuid
+                channel:
+                  type: string
+                  enum: [email, sms]
+                message:
+                  type: string
+                  maxLength: 500
+      responses:
+        '202':
+          description: Notification simulation accepted; no real message sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FhirNotificationReceipt'
+        '400':
+          description: Invalid notification request
           content:
             application/json:
               schema:
@@ -534,6 +1093,25 @@ components:
       bearerFormat: JWT
       description: JWT access token obtained from /auth/login
 
+  parameters:
+    PageParam:
+      in: query
+      name: page
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+      description: Page number
+    LimitParam:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: Items per page
+
   responses:
     NotFound:
       description: Resource not found
@@ -543,6 +1121,67 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
+    FhirSandboxResource:
+      type: object
+      description: FHIR-shaped resource supported only by the synthetic local sandbox
+      required: [resourceType]
+      properties:
+        resourceType:
+          type: string
+          enum: [Patient, Appointment, Encounter, Observation]
+        id:
+          type: string
+          format: uuid
+      additionalProperties: true
+
+    FhirImportResponse:
+      type: object
+      required: [resourceType, id, status, sandbox]
+      properties:
+        resourceType:
+          type: string
+          enum: [Patient, Appointment, Encounter, Observation]
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [created]
+        sandbox:
+          type: boolean
+          enum: [true]
+        request_id:
+          type: string
+
+    FhirNotificationReceipt:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, channel, patient_id, status, message_sent, created_at]
+          properties:
+            id:
+              type: string
+              format: uuid
+            channel:
+              type: string
+              enum: [email, sms]
+            patient_id:
+              type: string
+              format: uuid
+            status:
+              type: string
+              enum: [simulated]
+            message_sent:
+              type: boolean
+              enum: [false]
+            created_at:
+              type: string
+              format: date-time
+        request_id:
+          type: string
+
     ErrorResponse:
       type: object
       properties:
@@ -655,25 +1294,6 @@ components:
         created_at:
           type: string
           format: date-time
-
-    PageParam:
-      in: query
-      name: page
-      schema:
-        type: integer
-        minimum: 1
-        default: 1
-      description: Page number
-
-    LimitParam:
-      in: query
-      name: limit
-      schema:
-        type: integer
-        minimum: 1
-        maximum: 100
-        default: 20
-      description: Items per page
 
     PatientListResponse:
       type: object
@@ -1101,41 +1721,52 @@ components:
         request_id:
           type: string
 
-    AIInsightsRequest:
+    AIAskRequest:
       type: object
-      required:
-        - patient_id
-        - context
+      required: [question]
       properties:
+        question:
+          type: string
+          maxLength: 1000
         patient_id:
           type: string
-        context:
+          format: uuid
+          description: Optional patient UUID; server authorization and consent checks apply.
+        conversation_id:
           type: string
-          example: Patient presents with chest pain and shortness of breath
-        include_history:
-          type: boolean
-          default: true
-        model:
-          type: string
-          default: gpt-3.5-turbo
+          maxLength: 128
 
-    AIInsightsResponse:
+    AIAskResponse:
       type: object
       properties:
         data:
           type: object
           properties:
-            insights:
+            provider:
               type: string
-            recommendations:
+              enum: [mock, openai-compatible, disabled]
+            model:
+              type: string
+              nullable: true
+            answer:
+              type: string
+            sources:
               type: array
               items:
-                type: string
-            confidence_score:
-              type: number
-              minimum: 0
-              maximum: 1
-            provider:
+                type: object
+                required: [type, id]
+                properties:
+                  type:
+                    type: string
+                  id:
+                    type: string
+            grounded:
+              type: boolean
+            conversation_id:
+              type: string
+            disabled:
+              type: boolean
+            error:
               type: string
         request_id:
           type: string

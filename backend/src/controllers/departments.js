@@ -9,12 +9,12 @@ const departmentsController = {
     const offset = (page - 1) * limit;
     const result = await pool.query(
       `SELECT id, name, description, head_provider_id, created_at, updated_at
-       FROM departments
+       FROM departments WHERE tenant_id = $1
        ORDER BY created_at DESC
-       LIMIT $1 OFFSET $2`,
-      [limit, offset]
+       LIMIT $2 OFFSET $3`,
+      [req.user.tenant_id, limit, offset]
     );
-    const countResult = await pool.query('SELECT COUNT(*) FROM departments');
+    const countResult = await pool.query('SELECT COUNT(*) FROM departments WHERE tenant_id = $1', [req.user.tenant_id]);
     const total = parseInt(countResult.rows[0].count);
     res.json({
       data: result.rows,
@@ -24,7 +24,7 @@ const departmentsController = {
   }),
 
   getById: asyncHandler(async (req, res) => {
-    const result = await pool.query('SELECT * FROM departments WHERE id = $1', [req.params.id]);
+    const result = await pool.query('SELECT * FROM departments WHERE id = $1 AND tenant_id = $2', [req.params.id, req.user.tenant_id]);
     if (result.rows.length === 0) {
       const err = new Error('Department not found');
       err.statusCode = 404;
@@ -38,9 +38,9 @@ const departmentsController = {
     const user = req.user;
     const { name, description, head_provider_id } = req.body;
     const result = await pool.query(
-      `INSERT INTO departments (name, description, head_provider_id)
-       VALUES ($1, $2, $3) RETURNING *`,
-      [name, description, head_provider_id]
+      `INSERT INTO departments (tenant_id, name, description, head_provider_id)
+       VALUES ($1, $2, $3, $4) RETURNING *`,
+      [user.tenant_id, name, description, head_provider_id]
     );
     await auditLog(pool, {
       user_id: user.id,

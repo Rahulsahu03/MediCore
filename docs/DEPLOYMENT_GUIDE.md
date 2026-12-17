@@ -2,11 +2,11 @@
 
 ## 1. Containerization
 
-MediCore is fully dockerized using a multi-service architecture.
+MediCore container definitions and Compose orchestration are provided for a multi-service architecture.
 
 ### 1.1 Docker Services
 - `medicore-backend`: Node.js Express API.
-- `medicore-frontend`: Next.js static build served by Nginx.
+- `medicore-frontend`: Next.js production server.
 - `medicore-analytics`: Python FastAPI service.
 - `medicore-postgres`: Primary database.
 - `medicore-redis`: Caching and idempotency.
@@ -16,7 +16,10 @@ MediCore is fully dockerized using a multi-service architecture.
 ```bash
 docker-compose up --build
 ```
-This command builds all images and starts the containers. The frontend will be available at `http://localhost:3000` and the API at `http://localhost:5000/api/v1`.
+Set `POSTGRES_PASSWORD`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `SEED_ADMIN_EMAIL`, and `SEED_ADMIN_PASSWORD` in a Git-ignored `.env` before starting. This command builds all images and starts the containers. The frontend will be available at `http://localhost:3000` and the API at `http://localhost:5000/api/v1`.
+Container runtime users are non-root, and Compose database credentials are supplied through environment variables rather than committed source files.
+
+Current local status: Docker Desktop and the Docker CLI are installed, but the Windows WSL/VirtualMachinePlatform prerequisites and Docker engine require host setup/restart before the local stack can be executed.
 
 ## 3. Production Deployment Strategy
 
@@ -40,7 +43,7 @@ The included `.github/workflows/ci.yml` performs:
 1. **Linting:** Checks JS/TS/Python code style.
 2. **Testing:** Runs Jest and Pytest.
 3. **Building:** Verifies Next.js build.
-4. **Pushing:** (On main) Builds and pushes Docker images to Docker Hub.
+4. **Container build:** Builds backend, frontend, and analytics images without publishing them. Publishing requires an explicit approved registry/CD configuration.
 
 ## 5. Maintenance
 

@@ -91,23 +91,29 @@ describe('Lab Orders Controller', () => {
 
   describe('PUT /api/v1/lab-orders/:id', () => {
     it('should update lab order status', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'lo1', status: 'completed' }] });
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // begin
+      mockQuery.mockResolvedValueOnce({ rows: [{ status: 'ordered' }] }); // lock current status
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'lo1', status: 'collected' }] }); // update
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // audit
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // commit
 
       const { labOrdersController } = require('../src/controllers/lab-orders');
-      const req = { params: { id: 'lo1' }, body: { status: 'completed' }, user: { id: 'u1', role: 'laboratory_technician' }, request_id: 'req-1' };
+      const req = { params: { id: 'lo1' }, body: { status: 'collected' }, user: { id: 'u1', role: 'laboratory_technician', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
 
       await labOrdersController.update(req, res);
 
       const body = res.json.mock.calls[0][0];
-      expect(body.data.status).toBe('completed');
+      expect(body.data.status).toBe('collected');
     });
 
     it('should return 404 for non-existent lab order', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // begin
       mockQuery.mockResolvedValueOnce({ rows: [] });
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // rollback
 
       const { labOrdersController } = require('../src/controllers/lab-orders');
-      const req = { params: { id: 'missing' }, body: { status: 'cancelled' }, user: { id: 'u1', role: 'laboratory_technician' }, request_id: 'req-1' };
+      const req = { params: { id: 'missing' }, body: { status: 'cancelled' }, user: { id: 'u1', role: 'laboratory_technician', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
       const next = jest.fn();
 

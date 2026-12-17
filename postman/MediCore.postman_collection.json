@@ -81,8 +81,8 @@
                   "",
                   "if (pm.response.code === 201) {",
                   "  const json = pm.response.json();",
-                  "  pm.collectionVariables.set(\"access_token\", json.data.access_token);",
-                  "  pm.collectionVariables.set(\"refresh_token\", json.data.refresh_token);",
+                  "  pm.collectionVariables.set(\"access_token\", json.data.accessToken);",
+                  "  pm.collectionVariables.set(\"refresh_token\", json.data.refreshToken);",
                   "  pm.collectionVariables.set(\"request_id\", json.request_id);",
                   "}"
                 ],
@@ -126,8 +126,8 @@
                   "",
                   "if (pm.response.code === 200) {",
                   "  const json = pm.response.json();",
-                  "  pm.collectionVariables.set(\"access_token\", json.data.access_token);",
-                  "  pm.collectionVariables.set(\"refresh_token\", json.data.refresh_token);",
+                  "  pm.collectionVariables.set(\"access_token\", json.data.accessToken);",
+                  "  pm.collectionVariables.set(\"refresh_token\", json.data.refreshToken);",
                   "  pm.collectionVariables.set(\"request_id\", json.request_id);",
                   "}"
                 ],
@@ -171,8 +171,8 @@
                   "",
                   "if (pm.response.code === 200) {",
                   "  const json = pm.response.json();",
-                  "  pm.collectionVariables.set(\"access_token\", json.data.access_token);",
-                  "  pm.collectionVariables.set(\"refresh_token\", json.data.refresh_token);",
+                  "  pm.collectionVariables.set(\"access_token\", json.data.accessToken);",
+                  "  pm.collectionVariables.set(\"refresh_token\", json.data.refreshToken);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -263,7 +263,7 @@
                 "type": "text/javascript"
               }
             }
-          }
+          ]
         },
         {
           "name": "Create Patient",
@@ -310,7 +310,7 @@
                 "type": "text/javascript"
               }
             }
-          }
+          ]
         },
         {
           "name": "Get Patient by ID",
@@ -414,7 +414,7 @@
                 "type": "text/javascript"
               }
             }
-          }
+          ]
         },
         {
           "name": "Get Appointment by ID",
@@ -541,7 +541,7 @@
                 "type": "text/javascript"
               }
             }
-          }
+          ]
         },
         {
           "name": "Create Provider",

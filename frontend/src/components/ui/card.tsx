@@ -55,3 +55,5 @@ const CardContent = React.forwardRef<HTMLDivElement, CardContentProps>(({ classN
   </div>
 ))
 CardContent.displayName = 'CardContent'
+
+export { Card, CardHeader, CardTitle, CardContent }

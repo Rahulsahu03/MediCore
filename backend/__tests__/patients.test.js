@@ -19,7 +19,7 @@ describe('Patients Controller', () => {
       const { patientsController } = require('../src/controllers/patients');
       const req = {
         query: { page: '1', limit: '20' },
-        user: { id: 'u1', role: 'hospital_administrator' },
+        user: { id: 'u1', role: 'hospital_administrator', tenant_id: 't1' },
         request_id: 'req-1'
       };
       const res = { json: jest.fn() };
@@ -39,7 +39,7 @@ describe('Patients Controller', () => {
       const { patientsController } = require('../src/controllers/patients');
       const req = {
         query: {},
-        user: { id: 'patient-uuid', role: 'patient' },
+        user: { id: 'patient-uuid', role: 'patient', tenant_id: 't1' },
         request_id: 'req-1'
       };
       const res = { json: jest.fn() };
@@ -48,7 +48,7 @@ describe('Patients Controller', () => {
 
       // Patient role should filter by their own id
       const countCall = mockQuery.mock.calls[0];
-      expect(countCall[0]).toContain('id = $1');
+      expect(countCall[0]).toContain('user_id = $1');
       expect(countCall[1][0]).toBe('patient-uuid');
     });
 
@@ -59,7 +59,7 @@ describe('Patients Controller', () => {
       const { patientsController } = require('../src/controllers/patients');
       const req = {
         query: { search: 'John' },
-        user: { id: 'u1', role: 'doctor' },
+        user: { id: 'u1', role: 'doctor', tenant_id: 't1' },
         request_id: 'req-1'
       };
       const res = { json: jest.fn() };
@@ -68,16 +68,18 @@ describe('Patients Controller', () => {
 
       const countCall = mockQuery.mock.calls[0];
       expect(countCall[0]).toContain('ILIKE');
-      expect(countCall[1][1]).toBe('%John%');
+      expect(countCall[1][2]).toBe('%John%');
     });
   });
 
   describe('GET /api/v1/patients/:id', () => {
     it('should return a patient by id', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'p1' }] }); // access check
       mockQuery.mockResolvedValueOnce({ rows: [{ id: 'p1', first_name: 'John', last_name: 'Doe', email: 'john@example.com' }] });
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // audit event
 
       const { patientsController } = require('../src/controllers/patients');
-      const req = { params: { id: 'p1' }, user: { id: 'u1', role: 'patient' }, request_id: 'req-1' };
+      const req = { params: { id: 'p1' }, user: { id: 'u1', role: 'patient', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
 
       await patientsController.getById(req, res);
@@ -88,10 +90,10 @@ describe('Patients Controller', () => {
     });
 
     it('should return 404 for non-existent patient', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // patient ownership check
 
       const { patientsController } = require('../src/controllers/patients');
-      const req = { params: { id: 'missing' }, user: { id: 'u1', role: 'patient' }, request_id: 'req-1' };
+      const req = { params: { id: 'missing' }, user: { id: 'u1', role: 'patient', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
       const next = jest.fn();
 
@@ -99,15 +101,16 @@ describe('Patients Controller', () => {
 
       expect(next).toHaveBeenCalled();
       const err = next.mock.calls[0][0];
-      expect(err.statusCode).toBe(404);
-      expect(err.code).toBe('NOT_FOUND');
+      expect(err.statusCode).toBe(403);
+      expect(err.code).toBe('FORBIDDEN');
     });
 
     it('should require clinical_access consent for doctors', async () => {
       // buildRecordAccessFilter allows doctor
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'p1' }] }); // provider has an encounter with patient
       mockQuery.mockResolvedValueOnce({ rows: [] }); // no consent
       const { patientsController } = require('../src/controllers/patients');
-      const req = { params: { id: 'p1' }, user: { id: 'u1', role: 'doctor' }, request_id: 'req-1' };
+      const req = { params: { id: 'p1' }, user: { id: 'u1', role: 'doctor', tenant_id: 't1' }, request_id: 'req-1' };
       const res = { json: jest.fn() };
       const next = jest.fn();
 
@@ -144,6 +147,7 @@ describe('Patients Controller', () => {
 
   describe('PUT /api/v1/patients/:id', () => {
     it('should update a patient', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'p1' }] }); // patient ownership check
       mockQuery.mockResolvedValueOnce({
         rows: [{ id: 'p1', first_name: 'Updated', last_name: 'Name', email: 'updated@example.com' }]
       });
@@ -152,7 +156,7 @@ describe('Patients Controller', () => {
       const req = {
         params: { id: 'p1' },
         body: { first_name: 'Updated', last_name: 'Name' },
-        user: { id: 'u1', role: 'patient' },
+        user: { id: 'u1', role: 'patient', tenant_id: 't1' },
         request_id: 'req-1'
       };
       const res = { json: jest.fn() };

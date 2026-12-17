@@ -27,7 +27,7 @@ export const TableHeader = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <thead
     ref={ref}
-    className={['text-xs uppercase text-gray-400', className ? className : '']}
+    className={['text-xs uppercase text-gray-400', className ? className : ''].join(' ')}
     {...props}
   >
     {children}
@@ -45,7 +45,7 @@ export const TableBody = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <tbody
     ref={ref}
-    className={['text-gray-600 [&_tr]:last:border-b-0', className ? className : '']}
+    className={['text-gray-600 [&_tr]:last:border-b-0', className ? className : ''].join(' ')}
     {...props}
   >
     {children}
@@ -61,7 +61,7 @@ export const TableRow = React.forwardRef<HTMLTableRowElement, TableRowProps>(
   ({ className, children, ...props }, ref) => (
     <tr
       ref={ref}
-      className={['border-b border-gray-100', className ? className : '']}
+      className={['border-b border-gray-100', className ? className : ''].join(' ')}
       {...props}
     >
       {children}

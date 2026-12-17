@@ -1,26 +1,28 @@
-const { pool } = require('../middleware/auth');
+const { pool, transaction } = require('../lib/db');
 const { asyncHandler } = require('../middleware/async-handler');
 const { auditLog } = require('../services/audit-service');
+const { buildRecordScope } = require('../lib/record-scope');
 
 const labOrdersController = {
   list: asyncHandler(async (req, res) => {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 20;
     const offset = (page - 1) * limit;
-    const params = [];
-    let paramIndex = 1;
-    let filters = [];
-    if (req.query.patient_id) { filters.push(`patient_id = $${paramIndex++}`); params.push(req.query.patient_id); }
-    if (req.query.encounter_id) { filters.push(`encounter_id = $${paramIndex++}`); params.push(req.query.encounter_id); }
-    if (req.query.status) { filters.push(`status = $${paramIndex++}`); params.push(req.query.status); }
-    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
-    const countResult = await pool.query(`SELECT COUNT(*) FROM lab_orders ${where}`, params);
+    const scope = buildRecordScope(req, 'lo', { providerColumn: 'ordered_by_provider_id', requireConsent: true });
+    const params = scope.params;
+    let paramIndex = scope.nextIndex;
+    const filters = [scope.where];
+    if (req.query.patient_id) { filters.push(`lo.patient_id = $${paramIndex++}`); params.push(req.query.patient_id); }
+    if (req.query.encounter_id) { filters.push(`lo.encounter_id = $${paramIndex++}`); params.push(req.query.encounter_id); }
+    if (req.query.status) { filters.push(`lo.status = $${paramIndex++}`); params.push(req.query.status); }
+    const where = `WHERE ${filters.join(' AND ')}`;
+    const countResult = await pool.query(`SELECT COUNT(*) FROM lab_orders lo ${where}`, params);
     const total = parseInt(countResult.rows[0].count);
     const result = await pool.query(
       `SELECT id, patient_id, encounter_id, test_name, test_code, priority,
               clinical_notes, ordered_by_provider_id, status, created_at, updated_at
-       FROM lab_orders ${where}
-       ORDER BY created_at DESC
+       FROM lab_orders lo ${where}
+       ORDER BY lo.created_at DESC
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
       [...params, limit, offset]
     );
@@ -32,7 +34,12 @@ const labOrdersController = {
   }),
 
   getById: asyncHandler(async (req, res) => {
-    const result = await pool.query('SELECT * FROM lab_orders WHERE id = $1', [req.params.id]);
+    const scope = buildRecordScope(req, 'lo', { providerColumn: 'ordered_by_provider_id', requireConsent: true });
+    const idIndex = scope.nextIndex;
+    const result = await pool.query(
+      `SELECT lo.* FROM lab_orders lo WHERE lo.id = $${idIndex} AND ${scope.where}`,
+      [...scope.params, req.params.id]
+    );
     if (result.rows.length === 0) {
       const err = new Error('Lab order not found');
       err.statusCode = 404;
@@ -46,13 +53,34 @@ const labOrdersController = {
     const user = req.user;
     const { patient_id, encounter_id, test_name, test_code, priority, clinical_notes, ordered_by_provider_id } = req.body;
     const result = await pool.query(
-      `INSERT INTO lab_orders (patient_id, encounter_id, test_name, test_code, priority,
+      `INSERT INTO lab_orders (tenant_id, patient_id, encounter_id, test_name, test_code, priority,
                                clinical_notes, ordered_by_provider_id, status, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'ordered', $8)
+       SELECT encounter.tenant_id, encounter.patient_id, encounter.id, $4, $5, $6, $7,
+              provider.id, 'ordered', $8
+       FROM encounters encounter
+       JOIN providers provider
+         ON provider.id = $3 AND provider.tenant_id = encounter.tenant_id
+       WHERE encounter.patient_id = $2 AND encounter.id = $1 AND encounter.tenant_id = $9
+         AND ($10::uuid IS NULL OR provider.user_id = $10)
+         AND ($11::boolean = false OR EXISTS (
+           SELECT 1 FROM consents consent
+           WHERE consent.patient_id = encounter.patient_id AND consent.tenant_id = encounter.tenant_id
+             AND consent.consent_type = 'clinical_access' AND consent.granted = true
+             AND (consent.expires_at IS NULL OR consent.expires_at > NOW())
+         ))
        RETURNING *`,
-      [patient_id, encounter_id, test_name, test_code, priority || 'routine',
-       clinical_notes, ordered_by_provider_id, user.id]
+      [
+        encounter_id, patient_id, ordered_by_provider_id, test_name, test_code, priority || 'routine',
+        clinical_notes, user.id, user.tenant_id,
+        user.role === 'doctor' ? user.id : null, ['doctor', 'nurse'].includes(user.role)
+      ]
     );
+    if (result.rows.length === 0) {
+      const err = new Error('Encounter, patient, provider relationship, or consent is not valid.');
+      err.statusCode = 404;
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
     await auditLog(pool, {
       user_id: user.id,
       action: 'CREATE_LAB_ORDER',
@@ -66,17 +94,46 @@ const labOrdersController = {
   update: asyncHandler(async (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
-    const result = await pool.query(
-      `UPDATE lab_orders SET status = $2, updated_at = NOW() WHERE id = $1 RETURNING *`,
-      [id, status]
-    );
-    if (result.rows.length === 0) {
-      const err = new Error('Lab order not found');
-      err.statusCode = 404;
-      err.code = 'NOT_FOUND';
-      throw err;
-    }
-    res.json({ data: result.rows[0], request_id: req.request_id });
+    const scope = buildRecordScope(req, 'lo', { providerColumn: 'ordered_by_provider_id', requireConsent: true });
+    const idIndex = scope.nextIndex;
+    const statusIndex = idIndex + 1;
+    const updated = await transaction(async (client) => {
+      const current = await client.query(
+        `SELECT lo.status FROM lab_orders lo WHERE lo.id = $${idIndex} AND ${scope.where} FOR UPDATE`,
+        [...scope.params, id]
+      );
+      if (!current.rows.length) {
+        const err = new Error('Lab order not found');
+        err.statusCode = 404;
+        err.code = 'NOT_FOUND';
+        throw err;
+      }
+      const transitions = {
+        ordered: ['collected', 'cancelled'],
+        collected: ['in_progress', 'cancelled'],
+        in_progress: ['cancelled'],
+        completed: [],
+        cancelled: []
+      };
+      if (!transitions[current.rows[0].status]?.includes(status)) {
+        const err = new Error('Lab order status transition is not allowed.');
+        err.statusCode = 409;
+        err.code = 'INVALID_STATE_TRANSITION';
+        throw err;
+      }
+      const result = await client.query(
+        `UPDATE lab_orders lo SET status = $${statusIndex}, updated_at = NOW()
+         WHERE lo.id = $${idIndex} AND ${scope.where} RETURNING lo.*`,
+        [...scope.params, id, status]
+      );
+      await client.query(
+        `INSERT INTO audit_events (tenant_id, user_id, action, resource_type, resource_id, metadata)
+         VALUES ($1, $2, 'UPDATE_LAB_ORDER_STATUS', 'lab_order', $3, $4)`,
+        [req.user.tenant_id, req.user.id, id, JSON.stringify({ status, request_id: req.request_id })]
+      );
+      return result.rows[0];
+    });
+    res.json({ data: updated, request_id: req.request_id });
   })
 };
 

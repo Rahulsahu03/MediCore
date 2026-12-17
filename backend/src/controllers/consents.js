@@ -1,24 +1,26 @@
 const { pool } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/async-handler');
 const { auditLog } = require('../services/audit-service');
+const { buildRecordScope } = require('../lib/record-scope');
 
 const consentsController = {
   list: asyncHandler(async (req, res) => {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 20;
     const offset = (page - 1) * limit;
-    const params = [];
-    let paramIndex = 1;
-    let filters = [];
-    if (req.query.patient_id) { filters.push(`patient_id = $${paramIndex++}`); params.push(req.query.patient_id); }
-    if (req.query.consent_type) { filters.push(`consent_type = $${paramIndex++}`); params.push(req.query.consent_type); }
-    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
-    const countResult = await pool.query(`SELECT COUNT(*) FROM consents ${where}`, params);
+    const scope = buildRecordScope(req, 'c', { requireConsent: false });
+    const params = scope.params;
+    let paramIndex = scope.nextIndex;
+    const filters = [scope.where];
+    if (req.query.patient_id) { filters.push(`c.patient_id = $${paramIndex++}`); params.push(req.query.patient_id); }
+    if (req.query.consent_type) { filters.push(`c.consent_type = $${paramIndex++}`); params.push(req.query.consent_type); }
+    const where = `WHERE ${filters.join(' AND ')}`;
+    const countResult = await pool.query(`SELECT COUNT(*) FROM consents c ${where}`, params);
     const total = parseInt(countResult.rows[0].count);
     const result = await pool.query(
       `SELECT id, patient_id, consent_type, granted, scope, expires_at, created_at, updated_at
-       FROM consents ${where}
-       ORDER BY created_at DESC
+       FROM consents c ${where}
+       ORDER BY c.created_at DESC
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
       [...params, limit, offset]
     );
@@ -30,7 +32,12 @@ const consentsController = {
   }),
 
   getById: asyncHandler(async (req, res) => {
-    const result = await pool.query('SELECT * FROM consents WHERE id = $1', [req.params.id]);
+    const scope = buildRecordScope(req, 'c', { requireConsent: false });
+    const idIndex = scope.nextIndex;
+    const result = await pool.query(
+      `SELECT c.* FROM consents c WHERE c.id = $${idIndex} AND ${scope.where}`,
+      [...scope.params, req.params.id]
+    );
     if (result.rows.length === 0) {
       const err = new Error('Consent not found');
       err.statusCode = 404;
@@ -44,11 +51,19 @@ const consentsController = {
     const user = req.user;
     const { patient_id, consent_type, granted, scope, expires_at } = req.body;
     const result = await pool.query(
-      `INSERT INTO consents (patient_id, consent_type, granted, scope, expires_at, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO consents (tenant_id, patient_id, consent_type, granted, scope, expires_at, created_by)
+       SELECT patient.tenant_id, patient.id, $2, $3, $4, $5, $6
+       FROM patients patient
+       WHERE patient.id = $1 AND patient.user_id = $6 AND patient.tenant_id = $7
        RETURNING *`,
-      [patient_id, consent_type, granted, scope, expires_at, user.id]
+      [patient_id, consent_type, granted, scope, expires_at, user.id, user.tenant_id]
     );
+    if (!result.rows.length) {
+      const err = new Error('You can only manage consent for your own patient record.');
+      err.statusCode = 403;
+      err.code = 'FORBIDDEN';
+      throw err;
+    }
     await auditLog(pool, {
       user_id: user.id,
       action: 'CREATE_CONSENT',
@@ -63,9 +78,14 @@ const consentsController = {
     const { id } = req.params;
     const { granted, scope, expires_at } = req.body;
     const result = await pool.query(
-      `UPDATE consents SET granted = $2, scope = $3, expires_at = $4, updated_at = NOW()
-       WHERE id = $1 RETURNING *`,
-      [id, granted, scope, expires_at]
+      `UPDATE consents consent SET granted = $2, scope = $3, expires_at = $4, updated_at = NOW()
+       WHERE consent.id = $1 AND consent.tenant_id = $5
+         AND consent.patient_id IN (
+           SELECT patient.id FROM patients patient
+           WHERE patient.user_id = $6 AND patient.tenant_id = $5
+         )
+       RETURNING consent.*`,
+      [id, granted, scope, expires_at, req.user.tenant_id, req.user.id]
     );
     if (result.rows.length === 0) {
       const err = new Error('Consent not found');
