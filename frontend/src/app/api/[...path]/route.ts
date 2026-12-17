@@ -12,7 +12,8 @@ const hopByHopHeaders = [
 ]
 
 async function proxyRequest(request: Request) {
-  const backendAddress = process.env.BACKEND_API_URL || 'localhost:5000'
+  const backendAddress = process.env.BACKEND_API_URL
+    || (process.env.VERCEL ? 'https://medicore-api-ytyx.onrender.com' : 'localhost:5000')
   const backendUrl = new URL(/^https?:\/\//i.test(backendAddress) ? backendAddress : `http://${backendAddress}`)
   const incomingUrl = new URL(request.url)
   const targetUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, backendUrl)
