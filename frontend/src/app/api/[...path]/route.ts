@@ -12,8 +12,8 @@ const hopByHopHeaders = [
 ]
 
 async function proxyRequest(request: Request) {
-  const hostport = process.env.BACKEND_INTERNAL_HOSTPORT || 'localhost:5000'
-  const backendUrl = new URL(/^https?:\/\//i.test(hostport) ? hostport : `http://${hostport}`)
+  const backendAddress = process.env.BACKEND_API_URL || 'localhost:5000'
+  const backendUrl = new URL(/^https?:\/\//i.test(backendAddress) ? backendAddress : `http://${backendAddress}`)
   const incomingUrl = new URL(request.url)
   const targetUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, backendUrl)
   const headers = new Headers(request.headers)
