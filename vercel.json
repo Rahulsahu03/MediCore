@@ -8,7 +8,15 @@
     },
     "frontend": {
       "root": "frontend",
-      "framework": "nextjs"
+      "framework": "nextjs",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "python-service",
+          "format": "url",
+          "env": "ANALYTICS_SERVICE_URL"
+        }
+      ]
     },
     "python-service": {
       "root": "python-service",
@@ -17,12 +25,6 @@
     }
   },
   "rewrites": [
-    {
-      "source": "/analytics/(.*)",
-      "destination": {
-        "service": "python-service"
-      }
-    },
     {
       "source": "/api/(.*)",
       "destination": {
