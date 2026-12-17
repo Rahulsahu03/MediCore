@@ -53,9 +53,9 @@ The included `.github/workflows/ci.yml` performs:
 
 ## 6. Render Blueprint
 
-The root `render.yaml` defines PostgreSQL, the API, frontend, and analytics services. Create a new Blueprint from the repository in Render and provide the requested `SEED_ADMIN_EMAIL`; Render generates the administrator password and JWT secrets. Keep `ENABLE_DEMO_ACCOUNTS` and `NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS` disabled for production. Local demo-role accounts use a known development password and must not be enabled on a public deployment.
+The root `render.yaml` defines PostgreSQL, the API, frontend, and analytics services on Render's free plans. Create a new Blueprint from the repository in Render and provide the requested `SEED_ADMIN_EMAIL`; Render generates the administrator password and JWT secrets. Keep `ENABLE_DEMO_ACCOUNTS` and `NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS` disabled for production. Local demo-role accounts use a known development password and must not be enabled on a public deployment. The free web services may spin down when idle, and the free database has limited retention and availability; do not use this setup for persistent production hospital data. Confirm the selected plans in Render before deploying, and do not upgrade any service if you want to avoid charges.
 
-The frontend routes API and analytics calls through same-origin paths, then connects to the API and analytics services over Render's private network. If the generated frontend service URL differs from the value in the API's `CORS_ORIGINS`, update that environment variable before testing browser access. The free PostgreSQL plan has limited retention and availability; use a paid database with backups for persistent production data.
+The frontend routes API and analytics calls through same-origin paths, then connects to the API and analytics services over Render's private network. If the generated frontend service URL differs from the value in the API's `CORS_ORIGINS`, update that environment variable before testing browser access.
 
 ## 7. Vercel Services
 
